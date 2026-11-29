@@ -209,7 +209,8 @@ async def harvest(db) -> int:
     added = 0
     async with httpx.AsyncClient() as client:
         raw = await fetch_hh(client)
-        log.info("Fetched %d vacancies from hh.ru", len(raw))
+        raw = raw[: config.MAX_VACANCIES_PER_CYCLE]
+        log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)", len(raw), config.MAX_VACANCIES_PER_CYCLE)
 
         vacancies = raw + await fetch_telegram(client, config.TG_CHANNELS)
         resume_text = await _fetch_resume_text(config.RESUME_URL)
