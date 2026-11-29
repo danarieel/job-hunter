@@ -134,7 +134,9 @@ async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
 
 
 async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
-    """Call OpenRouter chat completions API. Returns parsed JSON dict."""
+    """Call OpenRouter chat completions API. Returns parsed JSON dict.
+    Free Llama models via OpenRouter often do NOT support response_format, so we
+    rely on the prompt instructing JSON and strip markdown fences from the output."""
     model = config.OPENROUTER_MODEL_STAGE1 if stage == 1 else config.OPENROUTER_MODEL_STAGE2
     for attempt in range(2):
         try:
@@ -143,11 +145,10 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
                 json={
                     "model": model,
                     "messages": [
-                        {"role": "system", "content": "Return only a valid JSON object."},
+                        {"role": "system", "content": "Return only a valid JSON object. Do not add markdown."},
                         {"role": "user", "content": prompt},
                     ],
                     "temperature": 0.1,
-                    "response_format": {"type": "json_object"},
                     "stream": False,
                 },
                 headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
