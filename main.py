@@ -7,6 +7,7 @@ import logging
 import sys
 from pathlib import Path
 
+# Ensure project root is on path
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -61,6 +62,13 @@ def _parse_interval() -> int:
         return 900
 
 
+async def _harvest_once() -> int:
+    """Run a single harvest cycle once and return count (used by --once mode)."""
+    db = Database(config.DB_PATH)
+    db.init()
+    return await _one_harvest(db)
+
+
 async def main() -> None:
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
@@ -96,10 +104,6 @@ async def main() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--once":
-        async def _once():
-            db = Database(config.DB_PATH)
-            db.init()
-            await _one_harvest(db)
-        asyncio.run(_once())
+        asyncio.run(_harvest_once())
     else:
         asyncio.run(main())

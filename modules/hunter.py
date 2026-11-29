@@ -25,28 +25,6 @@ STOP_WORDS = [
     "оператор", "кассир", "курьер", "охранник", "бухгалтер",
 ]
 
-
-async def _request_with_retry(client, method, url, **kwargs):
-    """Execute request with exponential backoff (3 attempts)."""
-    attempts = kwargs.pop('retries', 3)
-    backoff = kwargs.pop('backoff', 1.5)
-    for i in range(attempts):
-        try:
-            resp = await method(client, url, **kwargs)
-            resp.raise_for_status()
-            return resp
-        except (httpx.RequestError, httpx.HTTPStatusError) as e:
-            if i + 1 == attempts:
-                raise
-            wait = backoff * (2 ** i)
-            log.warning("Request error %s, retry in %.1fs: %s", e, wait)
-            await asyncio.sleep(wait)
-    return None  # unreachable
-STOP_WORDS = [
-    "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
-    "оператор", "кассир", "курьер", "охранник", "бухгалтер",
-]
-
 HH_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -56,7 +34,7 @@ HH_HEADERS = {
 }
 
 
-async def _request_with_retry(client, method, url, **kwargs):
+async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: str, **kwargs):
     """Execute request with exponential backoff (3 attempts)."""
     attempts = kwargs.pop('retries', 3)
     backoff = kwargs.pop('backoff', 1.5)
