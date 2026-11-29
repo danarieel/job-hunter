@@ -49,8 +49,13 @@ RESUME_TEXT = os.getenv(
     "Fintech / Web3 / SOC background. SQL, Bash, Git, CI/CD. English B2.",
 )
 
-# Ollama timeout per request (seconds) — prevent hanging on dead container
-OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "300"))
+# ── OpenRouter (cloud LLM alternative to local Ollama) ─────────────
+USE_OPENROUTER = os.getenv("USE_OPENROUTER", "true").lower() in ("1", "true", "yes")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
+OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+OPENROUTER_MODEL_STAGE1 = os.getenv("OPENROUTER_MODEL_STAGE1", "meta-llama/llama-3.1-8b-instruct:free")
+OPENROUTER_MODEL_STAGE2 = os.getenv("OPENROUTER_MODEL_STAGE2", "meta-llama/llama-3.1-8b-instruct:free")
+OPENROUTER_TIMEOUT = int(os.getenv("OPENROUTER_TIMEOUT", "300"))
 
 # ── Telegram channels to follow (comma‑separated, no @) ─────────
 TG_CHANNELS = os.getenv(

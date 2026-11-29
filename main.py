@@ -62,7 +62,7 @@ async def periodic_harvest(db: Database, interval: int = 900) -> None:
 
 
 async def _run_checks() -> None:
-    """Run health checks: Telegram token, Ollama connectivity, HH API status."""
+    """Run health checks: Telegram token, OpenRouter / Ollama connectivity, HH API status."""
     log.info("Running checks...")
 
     # Telegram bot token
@@ -83,18 +83,43 @@ async def _run_checks() -> None:
         except Exception as e:
             log.warning("Could not contact Telegram API: %s", e)
 
-    # Ollama
-    try:
-        import httpx
-        async with httpx.AsyncClient() as tc:
-            r = await tc.get("http://localhost:11434/api/tags", timeout=5)
-            r.raise_for_status()
-            data = r.json()
-            models = data.get("models", [])
-            model_names = [m.get("name") for m in models]
-            log.info("Ollama reachable, models: %s", model_names)
-    except Exception as e:
-        log.warning("Ollama not reachable (is docker compose up?): %s", e)
+    # OpenRouter / Ollama connectivity
+    if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
+        # OpenRouter: check API key is valid via a light request
+        try:
+            import httpx
+            async with httpx.AsyncClient() as tc:
+                # ping request with a tiny prompt to verify key works
+                resp = await tc.post(
+                    f"{config.OPENROUTER_BASE_URL}/chat/completions",
+                    json={
+                        "model": config.OPENROUTER_MODEL_STAGE1,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "temperature": 0,
+                        "max_tokens": 1,
+                    },
+                    headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
+                    timeout=10,
+                )
+                if resp.status_code == 200:
+                    log.info("OpenRouter API reachable, model config OK")
+                else:
+                    log.warning("OpenRouter returned HTTP %s", resp.status_code)
+        except Exception as e:
+            log.warning("Could not contact OpenRouter API: %s", e)
+    else:
+        # Legacy: check local Ollama
+        try:
+            import httpx
+            async with httpx.AsyncClient() as tc:
+                r = await tc.get("http://localhost:11434/api/tags", timeout=5)
+                r.raise_for_status()
+                data = r.json()
+                models = data.get("models", [])
+                model_names = [m.get("name") for m in models]
+                log.info("Ollama reachable, models: %s", model_names)
+        except Exception as e:
+            log.warning("Ollama not reachable (is docker compose up?): %s", e)
 
     # HH token presence
     try:

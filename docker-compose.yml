@@ -1,22 +1,32 @@
 name: job-hunter
 
 services:
+  bot:
+    build: .
+    container_name: job-hunter-bot
+    env_file:
+      - .env
+    volumes:
+      - ./job_hunter.sqlite:/app/job_hunter.sqlite
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional: local Ollama (only used when USE_OPENROUTER=false)
   ollama:
     image: ollama/ollama:latest
     container_name: job-hunter-ollama
+    profiles:
+      - local-ollama
     ports:
       - "11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     environment:
-      - OLLAMA_KEEP_ALIVE=24h # Держит модель в памяти (VRAM), чтобы не загружать её каждый раз заново
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+      - OLLAMA_KEEP_ALIVE=24h
     restart: unless-stopped
 
 volumes:

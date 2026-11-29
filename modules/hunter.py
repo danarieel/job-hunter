@@ -125,6 +125,46 @@ def _build_prompt(stage: int, payload: dict) -> str:
     return f"{system}\n\nВХОДНЫЕ ДАННЫЕ:\n{json.dumps(payload, ensure_ascii=False)}"
 
 
+async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
+    """Call either OpenRouter (cloud) or Ollama (local) based on config.
+    Returns parsed JSON dict. Falls back to {} on failure."""
+    if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
+        return await _openrouter(client, prompt, stage)
+    return await _ollama(client, prompt)
+
+
+async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
+    """Call OpenRouter chat completions API. Returns parsed JSON dict."""
+    model = config.OPENROUTER_MODEL_STAGE1 if stage == 1 else config.OPENROUTER_MODEL_STAGE2
+    for attempt in range(2):
+        try:
+            resp = await client.post(
+                f"{config.OPENROUTER_BASE_URL}/chat/completions",
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "Return only a valid JSON object."},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": 0.1,
+                    "response_format": {"type": "json_object"},
+                    "stream": False,
+                },
+                headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
+                timeout=config.OPENROUTER_TIMEOUT if hasattr(config, "OPENROUTER_TIMEOUT") else 120,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            raw = data.get("choices", [{}])[0].get("message", {}).get("content", "{}")
+            raw = re.sub(r"```(?:json)?\s*", "", raw).strip()
+            return json.loads(raw)
+        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError) as e:
+            if attempt == 1:
+                log.warning("OpenRouter call failed: %s", e)
+                return {}
+            await asyncio.sleep(2)
+
+
 async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
     """Single call to /api/generate with format=json. Returns parsed JSON dict."""
     for attempt in range(2):
@@ -227,11 +267,11 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
     if any(w in text for w in STOP_WORDS):
         return False
 
-    data = await _ollama(client, _build_prompt(1, {
+    data = await _llm(client, _build_prompt(1, {
         "title": vacancy["title"],
         "employer": vacancy["employer"],
         "description": vacancy["description"],
-    }))
+    }), stage=1)
     return bool(data.get("relevant"))
 
 
@@ -243,7 +283,7 @@ async def _stage2(client: httpx.AsyncClient, vacancy: dict, resume: str | None =
         "employer": vacancy["employer"],
         "description": vacancy["description"],
     })
-    data = await _ollama(client, prompt)
+    data = await _llm(client, prompt, stage=2)
     return {
         "score": int(data.get("score", 0)),
         "verdict": data.get("verdict", ""),
