@@ -49,6 +49,9 @@ RESUME_TEXT = os.getenv(
     "Fintech / Web3 / SOC background. SQL, Bash, Git, CI/CD. English B2.",
 )
 
+# Ollama timeout per request (seconds) — prevent hanging on dead container
+OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "30"))
+
 # ── Telegram channels to follow (comma‑separated, no @) ─────────
 TG_CHANNELS = os.getenv(
     "TG_CHANNELS",
