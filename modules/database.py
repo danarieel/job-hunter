@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS vacancies (
     updated_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_status ON vacancies(status);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 VALID_STATUSES = {"new", "sent", "approved", "skipped"}
@@ -118,3 +122,18 @@ class Database:
                 "SELECT status, COUNT(*) AS c FROM vacancies GROUP BY status"
             ).fetchall()
         return {row["status"]: row["c"] for row in rows}
+
+    # ── settings ─────────────────────────────────────────────────────
+    def get_setting(self, key: str, default: str = "") -> str:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                (key, value),
+            )

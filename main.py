@@ -49,7 +49,6 @@ async def _one_harvest(db: Database) -> int:
         log.exception("Harvest cycle failed")
         return 0
 
-
 async def periodic_harvest(db: Database, interval: int = 900) -> None:
     """Background task: periodically fetch & filter vacancies, then push cards.
     interval is seconds between cycles (default 900 = 15 min)."""
@@ -60,6 +59,53 @@ async def periodic_harvest(db: Database, interval: int = 900) -> None:
             log.exception("Harvest loop error")
         log.info("Sleeping %ss until next harvest cycle", interval)
         await asyncio.sleep(interval)
+
+
+async def _run_checks() -> None:
+    """Run health checks: Telegram token, Ollama connectivity, HH API status."""
+    log.info("Running checks...")
+
+    # Telegram bot token
+    if not config.TELEGRAM_BOT_TOKEN:
+        log.error("TELEGRAM_BOT_TOKEN not configured")
+    else:
+        try:
+            import httpx
+            async with httpx.AsyncClient() as tc:
+                r = await tc.get(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/getMe", timeout=10)
+                r.raise_for_status()
+                data = r.json()
+                if data.get("ok"):
+                    me = data.get("result", {})
+                    log.info("Telegram bot @%s is online", me.get("username"))
+                else:
+                    log.warning("Telegram API returned error: %s", data)
+        except Exception as e:
+            log.warning("Could not contact Telegram API: %s", e)
+
+    # Ollama
+    try:
+        import httpx
+        async with httpx.AsyncClient() as tc:
+            r = await tc.get("http://localhost:11434/api/tags", timeout=5)
+            r.raise_for_status()
+            data = r.json()
+            models = data.get("models", [])
+            model_names = [m.get("name") for m in models]
+            log.info("Ollama reachable, models: %s", model_names)
+    except Exception as e:
+        log.warning("Ollama not reachable (is docker compose up?): %s", e)
+
+    # HH token presence
+    try:
+        from modules.hunter import _get_hh_token
+        tok = await _get_hh_token()
+        if tok:
+            log.info("HH env token is present (will use unless revoked)")
+        else:
+            log.warning("HH token not available – hh.ru harvest will return 0 until token is set")
+    except Exception as e:
+        log.warning("HH token check failed: %s", e)
 
 
 async def main() -> None:
@@ -96,6 +142,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--check":
+        log.info("Running --check diagnostics...")
+        asyncio.run(_run_checks())
+        sys.exit(0)
+
     if len(sys.argv) > 1 and sys.argv[1] == "--once":
         async def _once():
             db = Database(config.DB_PATH)

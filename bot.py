@@ -57,6 +57,12 @@ def register_handlers(dispatcher: Dispatcher) -> None:
 
     @dispatcher.message(Command("start"))
     async def cmd_start(m: types.Message):
+        # remember this chat so the bot can deliver cards here later
+        if db:
+            try:
+                db.set_setting("chat_id", str(m.chat.id))
+            except Exception:
+                pass
         await m.answer(
             "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
             "Используй /status, /approve &lt;id&gt;, /skip &lt;id&gt;.",
@@ -133,15 +139,16 @@ def register_handlers(dispatcher: Dispatcher) -> None:
 
 
 async def send_pending_cards() -> int:
-    """Send all 'new' vacancies to TELEGRAM_CHAT_ID. Returns number sent."""
+    """Send all 'new' vacancies to the saved chat_id (fallback to config.TELEGRAM_CHAT_ID)."""
     if not db or not bot_instance:
         return 0
+    target = db.get_setting("chat_id") or config.TELEGRAM_CHAT_ID
     rows = db.get_unnotified()
     sent = 0
     for r in rows:
         try:
             await bot_instance.send_message(
-                chat_id=config.TELEGRAM_CHAT_ID,
+                chat_id=target,
                 text=_format_card(dict(r)),
                 parse_mode="HTML",
                 reply_markup=_vacancy_keyboard(r["id"]),

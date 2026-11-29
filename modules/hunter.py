@@ -38,7 +38,7 @@ _HH_TOKEN = ""
 _HH_EXPIRES_AT = 0.0
 
 
-async def _get_hh_token() -> str:
+async def _get_hh_token(force_refresh: bool = False) -> str:
     """Return a valid hh.ru access token.
     
     Priority:
@@ -51,9 +51,9 @@ async def _get_hh_token() -> str:
     global _HH_TOKEN, _HH_EXPIRES_AT
     now = time.time()
 
-    # 1. Env token is always acceptable if present
+    # 1. Env token is always acceptable if present (unless forced refresh)
     env_token = config.HH_ACCESS_TOKEN or ""
-    if env_token:
+    if env_token and not force_refresh:
         _HH_TOKEN = env_token
         return env_token
 
@@ -81,13 +81,13 @@ async def _get_hh_token() -> str:
             # Fall through: return empty (no token)
             return ""
 
-    return ""
+    return env_token  # may be empty
 
 
-async def _hh_headers() -> dict:
+async def _hh_headers(force_refresh: bool = False) -> dict:
     """Build hh.ru headers including OAuth Bearer token if available."""
     headers = dict(HH_HEADERS)
-    token = await _get_hh_token()
+    token = await _get_hh_token(force_refresh=force_refresh)
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
@@ -159,6 +159,7 @@ async def fetch_hh(client: httpx.AsyncClient | None = None) -> list[dict]:
     hh_client = httpx.AsyncClient(proxy=proxy, timeout=30) if proxy else httpx.AsyncClient(timeout=30)
     try:
         token_headers = await _hh_headers()
+        force_refresh = False
         for query in config.HH_QUERIES:
             for page in range(config.HH_MAX_PAGES):
                 params = {
@@ -172,6 +173,10 @@ async def fetch_hh(client: httpx.AsyncClient | None = None) -> list[dict]:
                 for attempt in range(3):
                     try:
                         r = await hh_client.get(config.HH_API, params=params, headers=token_headers, timeout=30)
+                        if r.status_code == 401 and "Bearer" not in token_headers:
+                            force_refresh = True
+                            token_headers = await _hh_headers(force_refresh=force_refresh)
+                            continue
                         r.raise_for_status()
                         break
                     except httpx.HTTPError as e:
