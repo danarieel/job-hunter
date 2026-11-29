@@ -1,0 +1,23 @@
+name: job-hunter
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: job-hunter-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_KEEP_ALIVE=24h # Держит модель в памяти (VRAM), чтобы не загружать её каждый раз заново
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  ollama_data:

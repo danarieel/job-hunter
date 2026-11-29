@@ -1,0 +1,240 @@
+"""hh.ru vacancy harvesting + two-stage LLM filtering via Ollama (qwen3.5:9b)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from typing import Any
+
+import httpx
+
+try:
+    from telethon import TelegramClient
+    TELETHON_AVAILABLE = True
+except Exception:
+    TelegramClient = None
+    TELETHON_AVAILABLE = False
+
+import config
+
+log = logging.getLogger(__name__)
+
+STOP_WORDS = [
+    "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
+    "оператор", "кассир", "курьер", "охранник", "бухгалтер",
+]
+
+
+async def _request_with_retry(client, method, url, **kwargs):
+    """Execute request with exponential backoff (3 attempts)."""
+    attempts = kwargs.pop('retries', 3)
+    backoff = kwargs.pop('backoff', 1.5)
+    for i in range(attempts):
+        try:
+            resp = await method(client, url, **kwargs)
+            resp.raise_for_status()
+            return resp
+        except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            if i + 1 == attempts:
+                raise
+            wait = backoff * (2 ** i)
+            log.warning("Request error %s, retry in %.1fs: %s", e, wait)
+            await asyncio.sleep(wait)
+    return None  # unreachable
+
+
+def _load_prompt(path: str) -> str:
+        return f.read().strip()
+
+
+STAGE1_PROMPT = _load_prompt(str(config.STAGE1_PROMPT_PATH))
+STAGE2_PROMPT = _load_prompt(str(config.STAGE2_PROMPT_PATH))
+
+
+def _build_prompt(stage: int, payload: dict) -> str:
+    system = STAGE1_PROMPT if stage == 1 else STAGE2_PROMPT
+    return f"{system}\n\nВХОДНЫЕ ДАННЫЕ:\n{json.dumps(payload, ensure_ascii=False)}"
+
+
+async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
+    """Single call to /api/generate with format=json. Returns parsed JSON dict."""
+    for attempt in range(2):
+        try:
+            resp = await client.post(
+                config.OLLAMA_URL,
+                json={
+                    "model": config.MODEL_STAGE1,
+                    "prompt": prompt,
+                    "format": "json",
+                    "stream": False,
+                    "options": {"temperature": 0.1},
+                },
+                timeout=config.OLLAMA_TIMEOUT if hasattr(config, "OLLAMA_TIMEOUT") else 120,
+            )
+            resp.raise_for_status()
+            raw = resp.json().get("response", "{}")
+            return json.loads(raw)
+        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError) as e:
+            if attempt == 1:
+                log.warning("Ollama call failed: %s", e)
+                return {}
+            await asyncio.sleep(2)
+
+
+async def fetch_hh(client: httpx.AsyncClient) -> list[dict]:
+    """Fetch vacancies from hh.ru for all queries/pages. Returns list of raw dicts."""
+    out: list[dict] = []
+    for query in config.HH_QUERIES:
+        for page in range(config.HH_MAX_PAGES):
+            params = {
+                "text": query.strip(),
+                "experience": config.HH_EXPERIENCE,
+                "schedule": config.HH_SCHEDULE,
+                "per_page": config.HH_PER_PAGE,
+                "page": page,
+                "area": 113,  # Russia
+            }
+            for attempt in range(3):
+                try:
+                    r = await client.get(config.HH_API, params=params, timeout=30)
+                    r.raise_for_status()
+                    break
+                except httpx.HTTPError as e:
+                    if attempt == 2:
+                        log.warning("hh.ru request failed after retries: %s", e)
+                        return out
+                    await asyncio.sleep(2 ** attempt)
+
+            items = r.json().get("items", [])
+            if not items:
+                break
+
+            for it in items:
+                snippet = it.get("snippet") or {}
+                desc = snippet.get("requirement") or snippet.get("responsibility") or ""
+                out.append({
+                    "id": str(it["id"]),
+                    "source": "hh",
+                    "title": it.get("name", ""),
+                    "employer": (it.get("employer") or {}).get("name", ""),
+                    "url": it.get("alternate_url", ""),
+                    "description": desc,
+                })
+            await asyncio.sleep(0.2)  # be polite
+    return out
+
+
+async def _fetch_resume_text(url: str) -> str:
+    """Fetch personal resume page and strip HTML tags (with retries)."""
+    try:
+        async with httpx.AsyncClient() as client:
+            r = await _request_with_retry(client, client.get, url, timeout=30)
+            r.raise_for_status()
+            raw = r.text
+        clean = re.sub(r"<[^>]+>", " ", raw)
+        clean = re.sub(r"\s+", " ", clean).strip()
+        return clean
+    except Exception as e:
+        log.warning("Failed to fetch resume %s: %s", url, e)
+        return config.RESUME_TEXT
+
+
+async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
+    """Fast pre-filter: stop-words + 9B LLM relevance check."""
+    text = (vacancy["title"] + " " + vacancy["description"]).lower()
+    if any(w in text for w in STOP_WORDS):
+        return False
+
+    data = await _ollama(client, _build_prompt(1, {
+        "title": vacancy["title"],
+        "employer": vacancy["employer"],
+        "description": vacancy["description"],
+    }))
+    return bool(data.get("relevant"))
+
+
+async def _stage2(client: httpx.AsyncClient, vacancy: dict, resume: str | None = None) -> dict:
+    """Deep evaluation: score + verdict + cover letter."""
+    prompt = _build_prompt(2, {
+        "resume": resume if resume is not None else config.RESUME_TEXT,
+        "title": vacancy["title"],
+        "employer": vacancy["employer"],
+        "description": vacancy["description"],
+    })
+    data = await _ollama(client, prompt)
+    return {
+        "score": int(data.get("score", 0)),
+        "verdict": data.get("verdict", ""),
+        "cover_letter": data.get("cover_letter", ""),
+    }
+
+
+async def harvest(db) -> int:
+    """
+    Full cycle: fetch hh.ru → dedup → stage1 → stage2 → save.
+    Returns number of newly added vacancies.
+    """
+    added = 0
+    async with httpx.AsyncClient() as client:
+        raw = await fetch_hh(client)
+        log.info("Fetched %d vacancies from hh.ru", len(raw))
+
+        vacancies = raw + await fetch_telegram(client, config.TG_CHANNELS)
+        resume_text = await _fetch_resume_text(config.RESUME_URL)
+        log.info("Resume loaded: %d chars", len(resume_text))
+
+        for v in vacancies:
+            if db.is_seen(v["id"]):
+                continue
+            if not await _stage1(client, v):
+                continue
+            enriched = await _stage2(client, v, resume_text)
+            if enriched["score"] < config.SCORE_THRESHOLD:
+                continue
+            v.update(enriched)
+            if db.add_vacancy(v):
+                added += 1
+    log.info("Added %d new vacancies", added)
+    return added
+
+
+async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: int = 30) -> list[dict]:
+    """Read public Telegram channels via Telethon (requires auth credentials)."""
+    if not config.USE_TELEGRAM_CHANNELS:
+        return []
+    if not TELETHON_AVAILABLE:
+        log.warning("Telegram channels requested but telethon is not installed")
+        return []
+    if not config.TELEGRAM_API_ID or not config.TELEGRAM_API_HASH:
+        log.warning("Telegram channels enabled but API_ID/API_HASH are missing; skipping")
+        return []
+
+    tg_client = TelegramClient(
+        str(config.PROJECT_ROOT / ".tg_session"),
+        config.TELEGRAM_API_ID,
+        config.TELEGRAM_API_HASH,
+    )
+    await tg_client.start(phone=lambda: config.TELEGRAM_PHONE)
+    out: list[dict] = []
+    try:
+        for ch in channels:
+            try:
+                async for msg in tg_client.iter_messages(ch, limit=limit):
+                    text = msg.message or ""
+                    if not text:
+                        continue
+                    url = f"https://t.me/{ch}/{msg.id}"
+                    out.append({
+                        "id": f"tg_{ch}_{msg.id}",
+                        "source": "telegram",
+                        "title": text.split("\n")[0][:120],
+                        "employer": ch,
+                        "url": url,
+                        "description": text,
+                    })
+            except Exception as e:
+                log.warning("Failed to read channel %s: %s", ch, e)
+    finally:
+        await tg_client.disconnect()
+    return out

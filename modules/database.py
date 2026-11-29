@@ -1,0 +1,120 @@
+"""SQLite storage for deduplication and vacancy statuses."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator, Optional, Union
+
+PathLike = Union[str, Path]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS vacancies (
+    id             TEXT PRIMARY KEY,
+    source         TEXT NOT NULL,   -- hh | telegram
+    title          TEXT NOT NULL,
+    employer       TEXT NOT NULL,
+    url            TEXT NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    score          INTEGER,
+    verdict        TEXT,
+    cover_letter  TEXT,
+    status         TEXT NOT NULL DEFAULT 'new',  -- new | sent | approved | skipped
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_status ON vacancies(status);
+"""
+
+VALID_STATUSES = {"new", "sent", "approved", "skipped"}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Database:
+    def __init__(self, path: PathLike = "/home/qbd/projects/job-hunter/job_hunter.sqlite"):
+        self.path = str(path)
+
+    # ── internals ────────────────────────────────────────────────
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    # ── public API ────────────────────────────────────────────────
+    def init(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(SCHEMA)
+
+    def is_seen(self, vacancy_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM vacancies WHERE id = ?", (vacancy_id,)
+            ).fetchone()
+        return row is not None
+
+    def add_vacancy(self, data: dict) -> bool:
+        """Insert a new vacancy. Returns False if id already exists (dedup)."""
+        if self.is_seen(str(data["id"])):
+            return False
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO vacancies
+                   (id, source, title, employer, url, description,
+                    score, verdict, cover_letter, status, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)""",
+                (
+                    str(data["id"]),
+                    data.get("source", "hh"),
+                    data.get("title", ""),
+                    data.get("employer", ""),
+                    data.get("url", ""),
+                    data.get("description", ""),
+                    data.get("score"),
+                    data.get("verdict"),
+                    data.get("cover_letter") or "",
+                    now,
+                    now,
+                ),
+            )
+        return True
+
+    def get_pending(self) -> list[sqlite3.Row]:
+        """List pending (new or sent) vacancies for status display / approval."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT * FROM vacancies WHERE status IN ('new','sent') ORDER BY score DESC"
+            ).fetchall()
+
+    def get_unnotified(self) -> list[sqlite3.Row]:
+        """List vacancies with status='new' that have not been sent yet."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT * FROM vacancies WHERE status = 'new' ORDER BY score DESC"
+            ).fetchall()
+
+    def set_status(self, vacancy_id: str, status: str) -> None:
+        if status not in VALID_STATUSES:
+            raise ValueError(f"Invalid status: {status}")
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE vacancies SET status = ?, updated_at = ? WHERE id = ?",
+                (status, _now(), vacancy_id),
+            )
+
+    def stats(self) -> dict:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS c FROM vacancies GROUP BY status"
+            ).fetchall()
+        return {row["status"]: row["c"] for row in rows}

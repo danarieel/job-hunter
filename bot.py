@@ -1,0 +1,162 @@
+"""Telegram bot for the AI Career Agent (aiogram 3)."""
+from __future__ import annotations
+
+import logging
+import sys
+from pathlib import Path
+from typing import Optional
+
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from aiogram import Bot, Dispatcher, F, types
+from aiogram.filters import Command
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+from modules.database import Database
+import config
+
+log = logging.getLogger(__name__)
+
+# ── module-level singletons (initialised in setup()) ──────────────
+bot_instance: Optional[Bot] = None
+global_dp: Optional[Dispatcher] = None
+db: Optional[Database] = None
+
+
+def _vacancy_keyboard(vid: str) -> InlineKeyboardMarkup:
+    """Buttons: Approve and Skip for a given vacancy id."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{vid}"),
+                InlineKeyboardButton(text="⏭️ Скип", callback_data=f"skip:{vid}"),
+            ]
+        ]
+    )
+
+
+def _format_card(v: dict) -> str:
+    """Human-readable card text for a vacancy."""
+    lines = [
+        f"<b>{v.get('title', '')}</b>",
+        f"Компания: {v.get('employer', '')}",
+        f"Оценка: {v.get('score', 0)}/10",
+        f"Вердикт: {v.get('verdict', '-')}",
+        "",
+        f"<a href='{v.get('url', '#')}'>Открыть на hh.ru</a>",
+        "",
+        "Сопроводительное письмо:",
+        v.get("cover_letter", "-"),
+    ]
+    return "\n".join(lines)
+
+
+def register_handlers(dispatcher: Dispatcher) -> None:
+    """Register all message/callback handlers on the dispatcher."""
+
+    @dispatcher.message(Command("start"))
+    async def cmd_start(m: types.Message):
+        await m.answer(
+            "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
+            "Используй /status, /approve &lt;id&gt;, /skip &lt;id&gt;.",
+            parse_mode="HTML",
+        )
+
+    @dispatcher.message(Command("status"))
+    async def cmd_status(m: types.Message):
+        if not db:
+            await m.answer("База данных не инициализирована.")
+            return
+        rows = db.get_pending()
+        if not rows:
+            await m.answer("Новых вакансий нет.")
+            return
+        text = "Текущие вакансии (status=new):\n"
+        for r in rows[:10]:
+            text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={r['score']}\n"
+        await m.answer(text, parse_mode="HTML")
+
+    @dispatcher.message(Command("approve"))
+    async def cmd_approve(m: types.Message):
+        parts = m.text.split()
+        if len(parts) < 2:
+            await m.answer("Укажи ID: /approve <id>")
+            return
+        if not db:
+            await m.answer("База данных не инициализирована.")
+            return
+        db.set_status(parts[1], "approved")
+        await m.answer(f"Вакансия {parts[1]} → <b>approved</b>", parse_mode="HTML")
+
+    @dispatcher.message(Command("skip"))
+    async def cmd_skip(m: types.Message):
+        parts = m.text.split()
+        if len(parts) < 2:
+            await m.answer("Укажи ID: /skip <id>")
+            return
+        if not db:
+            await m.answer("База данных не инициализирована.")
+            return
+        db.set_status(parts[1], "skipped")
+        await m.answer(f"Вакансия {parts[1]} → <b>skipped</b>", parse_mode="HTML")
+
+    @dispatcher.callback_query(F.data.startswith("approve:"))
+    async def on_approve(q: types.CallbackQuery):
+        vid = q.data.split(":", 1)[1]
+        if not db:
+            await q.answer("Ошибка БД", show_alert=True)
+            return
+        db.set_status(vid, "approved")
+        try:
+            await q.message.edit_text(
+                f"✅ Вакансия <b>одобрена</b> (ID {vid}).", parse_mode="HTML"
+            )
+        except Exception:
+            pass
+        await q.answer("Одобрено")
+
+    @dispatcher.callback_query(F.data.startswith("skip:"))
+    async def on_skip(q: types.CallbackQuery):
+        vid = q.data.split(":", 1)[1]
+        if not db:
+            await q.answer("Ошибка БД", show_alert=True)
+            return
+        db.set_status(vid, "skipped")
+        try:
+            await q.message.edit_text(
+                f"⏭️ Вакансия <b>пропущена</b> (ID {vid}).", parse_mode="HTML"
+            )
+        except Exception:
+            pass
+        await q.answer("Скип")
+
+
+async def send_pending_cards() -> int:
+    """Send all 'new' vacancies to TELEGRAM_CHAT_ID. Returns number sent."""
+    if not db or not bot_instance:
+        return 0
+    rows = db.get_unnotified()
+    sent = 0
+    for r in rows:
+        try:
+            await bot_instance.send_message(
+                chat_id=config.TELEGRAM_CHAT_ID,
+                text=_format_card(dict(r)),
+                parse_mode="HTML",
+                reply_markup=_vacancy_keyboard(r["id"]),
+            )
+            db.set_status(str(r["id"]), "sent")
+            sent += 1
+        except Exception as e:
+            log.warning("Failed to send card %s: %s", r["id"], e)
+    return sent
+
+
+def setup(bot: Bot, dispatcher: Dispatcher, database: Database) -> None:
+    global bot_instance, global_dp, db
+    bot_instance = bot
+    global_dp = dispatcher
+    db = database
+    register_handlers(dispatcher)
+    log.info("Bot dispatcher configured.")
