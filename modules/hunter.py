@@ -45,6 +45,7 @@ async def _request_with_retry(client, method, url, **kwargs):
 
 
 def _load_prompt(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
         return f.read().strip()
 
 
