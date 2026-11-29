@@ -7,13 +7,11 @@ import logging
 import sys
 from pathlib import Path
 
-# Ensure project root is on path
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv
-
 load_dotenv(ROOT / ".env")
 
 import config
@@ -30,19 +28,37 @@ logging.basicConfig(
 log = logging.getLogger("main")
 
 
-async def periodic_harvest(db: Database, interval: int = 3600) -> None:
-    """Background task: periodically fetch & filter vacancies, then push cards."""
+async def _one_harvest(db: Database) -> int:
+    """Run a single harvest cycle, log details, return number of added vacancies."""
+    try:
+        log.info("Starting harvest cycle...")
+        added = await hunter.harvest(db)
+        sent = await tg_bot.send_pending_cards()
+        log.info("Harvest done: added %d new, sent %d cards to Telegram", added, sent)
+        return added
+    except Exception:
+        log.exception("Harvest cycle failed")
+        return 0
+
+
+async def periodic_harvest(db: Database, interval: int = 900) -> None:
+    """Background task: periodically fetch & filter vacancies, then push cards.
+    interval is seconds between cycles (default 900 = 15 min)."""
     while True:
         try:
-            log.info("Starting harvest cycle...")
-            added = await hunter.harvest(db)
-            if added:
-                sent = await tg_bot.send_pending_cards()
-                log.info("Harvest added %d, sent %d cards", added, sent)
+            await _one_harvest(db)
         except Exception:
-            log.exception("Harvest cycle failed")
-        log.info("Sleeping %ss until next harvest", interval)
+            log.exception("Harvest loop error")
+        log.info("Sleeping %ss until next harvest cycle", interval)
         await asyncio.sleep(interval)
+
+
+def _parse_interval() -> int:
+    """Read HARVEST_INTERVAL env var, default 900 (15 min)."""
+    try:
+        return int(config.HARVEST_INTERVAL or "900")
+    except (ValueError, TypeError):
+        return 900
 
 
 async def main() -> None:
@@ -56,8 +72,15 @@ async def main() -> None:
     dp = Dispatcher()
     tg_bot.setup(bot, dp, db)
 
+    # Run immediate harvest on start (visible right away)
+    added = await _one_harvest(db)
+    if added:
+        log.info("Initial harvest added %d new vacancies – cards will appear in Telegram", added)
+
     # Launch continuous harvesting in background
-    asyncio.create_task(periodic_harvest(db))
+    env_interval = _parse_interval()
+    log.info("Starting background harvest every %s seconds", env_interval)
+    asyncio.create_task(periodic_harvest(db, env_interval))
 
     log.info("Starting Telegram polling (auto-reconnect on network errors)...")
     while True:
@@ -72,4 +95,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    if len(sys.argv) > 1 and sys.argv[1] == "--once":
+        async def _once():
+            db = Database(config.DB_PATH)
+            db.init()
+            await _one_harvest(db)
+        asyncio.run(_once())
+    else:
+        asyncio.run(main())

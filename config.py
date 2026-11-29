@@ -56,6 +56,8 @@ TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0") or "0")
 TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "")
 TELEGRAM_PHONE = os.getenv("TELEGRAM_PHONE", "")
 
+HARVEST_INTERVAL = int(os.getenv("HARVEST_INTERVAL", "900"))
+
 # ── Prompt files (relative to project root) ──────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent
 STAGE1_PROMPT_PATH = PROJECT_ROOT / "modules" / "prompts" / "stage1_9b.md"

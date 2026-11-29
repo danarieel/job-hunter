@@ -42,6 +42,36 @@ async def _request_with_retry(client, method, url, **kwargs):
             log.warning("Request error %s, retry in %.1fs: %s", e, wait)
             await asyncio.sleep(wait)
     return None  # unreachable
+STOP_WORDS = [
+    "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
+    "оператор", "кассир", "курьер", "охранник", "бухгалтер",
+]
+
+HH_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json",
+}
+
+
+async def _request_with_retry(client, method, url, **kwargs):
+    """Execute request with exponential backoff (3 attempts)."""
+    attempts = kwargs.pop('retries', 3)
+    backoff = kwargs.pop('backoff', 1.5)
+    for i in range(attempts):
+        try:
+            resp = await method(url, **kwargs)
+            resp.raise_for_status()
+            return resp
+        except (httpx.RequestError, httpx.HTTPStatusError) as e:
+            if i + 1 == attempts:
+                raise
+            wait = backoff * (2 ** i)
+            log.warning("Request error %s, retry in %.1fs: %s", e, wait)
+            await asyncio.sleep(wait)
+    return None  # unreachable
 
 
 def _load_prompt(path: str) -> str:
@@ -98,7 +128,7 @@ async def fetch_hh(client: httpx.AsyncClient) -> list[dict]:
             }
             for attempt in range(3):
                 try:
-                    r = await client.get(config.HH_API, params=params, timeout=30)
+                    r = await client.get(config.HH_API, params=params, headers=HH_HEADERS, timeout=30)
                     r.raise_for_status()
                     break
                 except httpx.HTTPError as e:
