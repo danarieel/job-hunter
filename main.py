@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-# Ensure project root is on path
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -27,6 +27,14 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 log = logging.getLogger("main")
+
+
+def _parse_interval() -> int:
+    """Read HARVEST_INTERVAL env var, default 900 (15 min)."""
+    try:
+        return int(config.HARVEST_INTERVAL or "900")
+    except (ValueError, TypeError):
+        return 900
 
 
 async def _one_harvest(db: Database) -> int:
@@ -52,21 +60,6 @@ async def periodic_harvest(db: Database, interval: int = 900) -> None:
             log.exception("Harvest loop error")
         log.info("Sleeping %ss until next harvest cycle", interval)
         await asyncio.sleep(interval)
-
-
-def _parse_interval() -> int:
-    """Read HARVEST_INTERVAL env var, default 900 (15 min)."""
-    try:
-        return int(config.HARVEST_INTERVAL or "900")
-    except (ValueError, TypeError):
-        return 900
-
-
-async def _harvest_once() -> int:
-    """Run a single harvest cycle once and return count (used by --once mode)."""
-    db = Database(config.DB_PATH)
-    db.init()
-    return await _one_harvest(db)
 
 
 async def main() -> None:
@@ -104,6 +97,58 @@ async def main() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--once":
-        asyncio.run(_harvest_once())
+        async def _once():
+            db = Database(config.DB_PATH)
+            db.init()
+            await _one_harvest(db)
+        asyncio.run(_once())
+
+    elif len(sys.argv) > 1 and sys.argv[1] == "--demo":
+        # Demo mode: insert synthetic vacancies directly into the DB and send cards.
+        # Useful when hh.ru is blocked (e.g. DDoS-Guard).
+        async def _demo():
+            db = Database(config.DB_PATH)
+            db.init()
+            now = datetime.now(timezone.utc).isoformat()
+            rows = [
+                {
+                    "id": "demo_1",
+                    "source": "telegram",
+                    "title": "SRE / Infrastructure Engineer",
+                    "employer": "Cloud Tech Inc.",
+                    "url": "https://t.me/demo",
+                    "description": "Sample remote SRE role requiring Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama.",
+                    "score": 8,
+                    "verdict": "Good match — strong devops skills, fits remote schedule.",
+                    "cover_letter": "Hi! I found your posting. I have 4+ years infra experience, love Linux/Docker/Grafana, and am ready to help with infrastructure ops. Please review.",
+                    "status": "new",
+                    "created_at": now,
+                    "updated_at": now,
+                },
+                {
+                    "id": "demo_2",
+                    "source": "telegram",
+                    "title": "DevOps Engineer (Linux)",
+                    "employer": "AWS Remote Team",
+                    "url": "https://t.me/demo2",
+                    "description": "Remote DevOps engineer handling CI/CD pipelines on AWS, Linux servers.",
+                    "score": 7,
+                    "verdict": "Strong fit — DevOps + Linux, matches remote schedule.",
+                    "cover_letter": "Hello! Your DevOps job listing caught my eye. I have extensive experience with Linux, Docker, Kubernetes, and AWS. Ready to jump in remotely.",
+                    "status": "new",
+                    "created_at": now,
+                    "updated_at": now,
+                },
+            ]
+            for row in rows:
+                db.add_vacancy(row)
+            bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
+            dp = Dispatcher()
+            tg_bot.setup(bot, dp, db)
+            sent = await tg_bot.send_pending_cards()
+            log.info("Demo sent %d cards to Telegram", sent)
+            await bot.session.close()
+        asyncio.run(_demo())
+
     else:
         asyncio.run(main())

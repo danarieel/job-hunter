@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -32,6 +33,47 @@ HH_HEADERS = {
     ),
     "Accept": "application/json",
 }
+
+_HH_TOKEN = ""
+_HH_EXPIRES_AT = 0.0
+
+
+async def _get_hh_token() -> str:
+    """Return a valid hh.ru access token. Uses env token if valid, else OAuth client credentials flow."""
+    global _HH_TOKEN, _HH_EXPIRES_AT
+    now = time.time()
+    if _HH_TOKEN and _HH_EXPIRES_AT > now:
+        return _HH_TOKEN
+    if config.HH_CLIENT_ID and config.HH_CLIENT_SECRET:
+        async with httpx.AsyncClient() as tc:
+            r = await tc.post(
+                "https://hh.ru/oauth/token",
+                data={
+                    "grant_type": "client_credentials",
+                    "client_id": config.HH_CLIENT_ID,
+                    "client_secret": config.HH_CLIENT_SECRET,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+            _HH_TOKEN = data.get("access_token", "")
+            _HH_EXPIRES_AT = now + int(data.get("expires_in", 3600))
+            return _HH_TOKEN
+    tok = config.HH_ACCESS_TOKEN
+    if tok and config.HH_TOKEN_EXPIRES_AT and config.HH_TOKEN_EXPIRES_AT > int(now):
+        return tok
+    return tok
+
+
+async def _hh_headers() -> dict:
+    """Build hh.ru headers including OAuth Bearer token if available."""
+    headers = dict(HH_HEADERS)
+    token = await _get_hh_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: str, **kwargs):
@@ -91,46 +133,54 @@ async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
             await asyncio.sleep(2)
 
 
-async def fetch_hh(client: httpx.AsyncClient) -> list[dict]:
-    """Fetch vacancies from hh.ru for all queries/pages. Returns list of raw dicts."""
+async def fetch_hh(client: httpx.AsyncClient | None = None) -> list[dict]:
+    """Fetch vacancies from hh.ru for all queries/pages. Returns list of raw dicts.
+    If config.HH_PROXY is set (residential proxy), hh.ru calls go through it — this
+    can bypass DDoS-Guard blocks that come from datacenter/VPN IPs."""
     out: list[dict] = []
-    for query in config.HH_QUERIES:
-        for page in range(config.HH_MAX_PAGES):
-            params = {
-                "text": query.strip(),
-                "experience": config.HH_EXPERIENCE,
-                "schedule": config.HH_SCHEDULE,
-                "per_page": config.HH_PER_PAGE,
-                "page": page,
-                "area": 113,  # Russia
-            }
-            for attempt in range(3):
-                try:
-                    r = await client.get(config.HH_API, params=params, headers=HH_HEADERS, timeout=30)
-                    r.raise_for_status()
+    proxy = getattr(config, "HH_PROXY", None) or None
+    hh_client = httpx.AsyncClient(proxy=proxy, timeout=30) if proxy else httpx.AsyncClient(timeout=30)
+    try:
+        token_headers = await _hh_headers()
+        for query in config.HH_QUERIES:
+            for page in range(config.HH_MAX_PAGES):
+                params = {
+                    "text": query.strip(),
+                    "experience": config.HH_EXPERIENCE,
+                    "schedule": config.HH_SCHEDULE,
+                    "per_page": config.HH_PER_PAGE,
+                    "page": page,
+                    "area": 113,  # Russia
+                }
+                for attempt in range(3):
+                    try:
+                        r = await hh_client.get(config.HH_API, params=params, headers=token_headers, timeout=30)
+                        r.raise_for_status()
+                        break
+                    except httpx.HTTPError as e:
+                        if attempt == 2:
+                            log.warning("hh.ru request failed after retries: %s", e)
+                            return out
+                        await asyncio.sleep(2 ** attempt)
+
+                items = r.json().get("items", [])
+                if not items:
                     break
-                except httpx.HTTPError as e:
-                    if attempt == 2:
-                        log.warning("hh.ru request failed after retries: %s", e)
-                        return out
-                    await asyncio.sleep(2 ** attempt)
 
-            items = r.json().get("items", [])
-            if not items:
-                break
-
-            for it in items:
-                snippet = it.get("snippet") or {}
-                desc = snippet.get("requirement") or snippet.get("responsibility") or ""
-                out.append({
-                    "id": str(it["id"]),
-                    "source": "hh",
-                    "title": it.get("name", ""),
-                    "employer": (it.get("employer") or {}).get("name", ""),
-                    "url": it.get("alternate_url", ""),
-                    "description": desc,
-                })
-            await asyncio.sleep(0.2)  # be polite
+                for it in items:
+                    snippet = it.get("snippet") or {}
+                    desc = snippet.get("requirement") or snippet.get("responsibility") or ""
+                    out.append({
+                        "id": str(it["id"]),
+                        "source": "hh",
+                        "title": it.get("name", ""),
+                        "employer": (it.get("employer") or {}).get("name", ""),
+                        "url": it.get("alternate_url", ""),
+                        "description": desc,
+                    })
+                await asyncio.sleep(0.2)  # be polite
+    finally:
+        await hh_client.aclose()
     return out
 
 

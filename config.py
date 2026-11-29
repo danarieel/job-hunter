@@ -16,6 +16,13 @@ DB_PATH = os.getenv("DB_PATH", "job_hunter.sqlite")
 # ── hh.ru API ───────────────────────────────────────────────────
 HH_API = os.getenv("HH_API", "https://api.hh.ru/vacancies")
 
+# OAuth2 Client Credentials (ваше приложение #20181)
+HH_CLIENT_ID = os.getenv("HH_CLIENT_ID", "")
+HH_CLIENT_SECRET = os.getenv("HH_CLIENT_SECRET", "")
+HH_ACCESS_TOKEN = os.getenv("HH_ACCESS_TOKEN", "")
+# Unix timestamp когда токен истекает (0 = не задан / нужно обновить)
+HH_TOKEN_EXPIRES_AT = int(os.getenv("HH_TOKEN_EXPIRES_AT", "0") or "0")
+
 HH_QUERIES = os.getenv(
     "HH_QUERIES",
     "SRE,Infrastructure Engineer,Linux SysAdmin,DevOps remote,DevOps,Platform Engineer",
@@ -60,6 +67,9 @@ HARVEST_INTERVAL = int(os.getenv("HARVEST_INTERVAL", "900"))
 
 # Max vacancies to process in one harvest cycle (prevent OOM / long runs)
 MAX_VACANCIES_PER_CYCLE = int(os.getenv("MAX_VACANCIES_PER_CYCLE", "20"))
+
+# Optional HTTP proxy for hh.ru only (e.g. residential proxy to bypass DDoS-Guard)
+HH_PROXY = os.getenv("HH_PROXY", "")  # e.g. http://user:pass@proxy:port
 
 # ── Prompt files (relative to project root) ──────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent
