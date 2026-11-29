@@ -50,7 +50,7 @@ RESUME_TEXT = os.getenv(
 )
 
 # Ollama timeout per request (seconds) — prevent hanging on dead container
-OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "30"))
+OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "300"))
 
 # ── Telegram channels to follow (comma‑separated, no @) ─────────
 TG_CHANNELS = os.getenv(

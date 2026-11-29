@@ -39,32 +39,49 @@ _HH_EXPIRES_AT = 0.0
 
 
 async def _get_hh_token() -> str:
-    """Return a valid hh.ru access token. Uses env token if valid, else OAuth client credentials flow."""
+    """Return a valid hh.ru access token.
+    
+    Priority:
+      1. HH_ACCESS_TOKEN from env (used even if expiry flag is 0/unknown)
+      2. OAuth client_credentials flow (refreshes token if client creds are set)
+    
+    Falls back gracefully: if OAuth is temporarily blocked (DDoS-Guard), use
+    whatever token we already have in env rather than crashing.
+    """
     global _HH_TOKEN, _HH_EXPIRES_AT
     now = time.time()
-    if _HH_TOKEN and _HH_EXPIRES_AT > now:
-        return _HH_TOKEN
+
+    # 1. Env token is always acceptable if present
+    env_token = config.HH_ACCESS_TOKEN or ""
+    if env_token:
+        _HH_TOKEN = env_token
+        return env_token
+
+    # 2. Try OAuth client credentials to obtain a fresh token
     if config.HH_CLIENT_ID and config.HH_CLIENT_SECRET:
-        async with httpx.AsyncClient() as tc:
-            r = await tc.post(
-                "https://hh.ru/oauth/token",
-                data={
-                    "grant_type": "client_credentials",
-                    "client_id": config.HH_CLIENT_ID,
-                    "client_secret": config.HH_CLIENT_SECRET,
-                },
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-                timeout=30,
-            )
-            r.raise_for_status()
-            data = r.json()
-            _HH_TOKEN = data.get("access_token", "")
-            _HH_EXPIRES_AT = now + int(data.get("expires_in", 3600))
-            return _HH_TOKEN
-    tok = config.HH_ACCESS_TOKEN
-    if tok and config.HH_TOKEN_EXPIRES_AT and config.HH_TOKEN_EXPIRES_AT > int(now):
-        return tok
-    return tok
+        try:
+            async with httpx.AsyncClient() as tc:
+                r = await tc.post(
+                    "https://hh.ru/oauth/token",
+                    data={
+                        "grant_type": "client_credentials",
+                        "client_id": config.HH_CLIENT_ID,
+                        "client_secret": config.HH_CLIENT_SECRET,
+                    },
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    timeout=20,
+                )
+                r.raise_for_status()
+                data = r.json()
+                _HH_TOKEN = data.get("access_token", "")
+                _HH_EXPIRES_AT = now + int(data.get("expires_in", 3600))
+                return _HH_TOKEN
+        except Exception as e:
+            log.warning("hh.ru OAuth temporarily unavailable: %s", e)
+            # Fall through: return empty (no token)
+            return ""
+
+    return ""
 
 
 async def _hh_headers() -> dict:
