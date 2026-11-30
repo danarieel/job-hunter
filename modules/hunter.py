@@ -410,7 +410,10 @@ def generate_synthetic_vacancies(
     Ids are stable per (query, template index) so deduplication keeps working
     across runs — bump ``seed`` to generate a fresh batch.
     """
-    queries = queries or [q.strip() for q in config.HH_QUERIES if q.strip()]
+    if queries is None:
+        queries = [q.strip() for q in config.HH_QUERIES if q.strip()]
+    if not queries:
+        queries = ["DevOps", "SRE", "Infrastructure Engineer"]
     rng = random.Random(seed)
     out: list[dict] = []
     for query in queries:

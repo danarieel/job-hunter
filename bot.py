@@ -88,7 +88,25 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 pass
         await m.answer(
             "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
-            "Используй /status, /rejected, /approve <id>, /skip <id>.",
+            "Используй /help для списка команд.",
+            parse_mode="HTML",
+            reply_markup=_main_menu(),
+        )
+
+    @dispatcher.message(Command("help"))
+    async def cmd_help(m: types.Message):
+        await m.answer(
+            "<b>Job Hunter — команды</b>\n"
+            "/start — приветствие и сохранение чата\n"
+            "/help — это сообщение\n"
+            "/status — список текущих вакансий (new/sent)\n"
+            "/rejected — последние отклонённые вакансии с причинами\n"
+            "/stats — статистика базы (new/sent/approved/skipped/rejected)\n"
+            "/approve <id> — пометить вакансию как одобренную\n"
+            "/skip <id> — пропустить вакансию\n\n"
+            "В карточках вакансий доступны кнопки:\n"
+            "✅ Одобрить — подтвердить интерес\n"
+            "⏭️ Скип — убрать из очереди\n",
             parse_mode="HTML",
             reply_markup=_main_menu(),
         )
@@ -105,6 +123,19 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         text = "Текущие вакансии (status=new):\n"
         for r in rows[:10]:
             text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={r['score']}\n"
+        await m.answer(text, parse_mode="HTML")
+
+    @dispatcher.message(Command("stats"))
+    async def cmd_stats(m: types.Message):
+        if not db:
+            await m.answer("База данных не инициализирована.")
+            return
+        st = db.stats()
+        text = "Статистика базы:\n"
+        for status, count in st.items():
+            text += f"  {status}: {count}\n"
+        rejected_count = len(db.get_rejected(limit=1000))
+        text += f"  rejected (total): {rejected_count}"
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.message(Command("approve"))

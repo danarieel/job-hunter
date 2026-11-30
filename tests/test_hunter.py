@@ -1,0 +1,91 @@
+"""Tests for the hunter module (synthetic generation + mocked LLM stages)."""
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from dotenv import load_dotenv
+load_dotenv(ROOT / ".env")
+
+from modules import hunter
+from modules.database import Database
+
+
+@pytest.fixture
+def db(tmp_path):
+    d = Database(str(tmp_path / "test_job_hunter.sqlite"))
+    d.init()
+    return d
+
+
+def test_generate_synthetic_vacancies():
+    """Synthetic generator produces stable IDs and correct fields."""
+    vacs = hunter.generate_synthetic_vacancies(per_query=1, seed=42)
+    assert len(vacs) == 6  # HH_QUERIES has 6 entries by default
+    for v in vacs:
+        assert v["source"] == "synthetic"
+        assert "synth_" in v["id"]
+        assert v["title"]
+        assert v["employer"]
+        assert v["url"] == ""
+        assert v["description"]
+
+    # Same seed -> same IDs
+    vacs2 = hunter.generate_synthetic_vacancies(per_query=1, seed=42)
+    assert [v["id"] for v in vacs] == [v["id"] for v in vacs2]
+
+    # Different seed -> different IDs
+    vacs3 = hunter.generate_synthetic_vacancies(per_query=1, seed=99)
+    assert [v["id"] for v in vacs] != [v["id"] for v in vacs3]
+
+    # Empty queries falls back to defaults
+    vacs_empty = hunter.generate_synthetic_vacancies(queries=[], per_query=1, seed=1)
+    assert len(vacs_empty) == 3  # default fallback list has 3 items
+
+
+@pytest.mark.asyncio
+async def test_stage1_returns_bool():
+    """Stage1 returns bool relevance from mocked LLM."""
+    client = AsyncMock()
+    v = {"title": "DevOps", "description": "Linux Docker", "employer": "Test"}
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={"relevant": True})):
+        assert await hunter._stage1(client, v) is True
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={"relevant": False})):
+        assert await hunter._stage1(client, v) is False
+
+
+@pytest.mark.asyncio
+async def test_stage2_returns_parsed():
+    """Stage2 returns score/verdict/cover_letter from mocked LLM."""
+    client = AsyncMock()
+    mock_llm = AsyncMock(return_value={
+        "score": 7,
+        "verdict": "Плюсы: ... Минусы: ...",
+        "cover_letter": "Здравствуйте! ..."
+    })
+    with patch("modules.hunter._llm", new=mock_llm):
+        v = {"title": "DevOps", "description": "Linux", "employer": "Test"}
+        result = await hunter._stage2(client, v, "resume text")
+        assert result["score"] == 7
+        assert "Плюсы" in result["verdict"]
+        assert "Здравствуйте" in result["cover_letter"]
+
+
+@pytest.mark.asyncio
+async def test_harvest_uses_synthetic_when_hh_empty(db):
+    """When fetch_hh returns empty, harvest falls back to synthetic."""
+    with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=[])), \
+         patch("modules.hunter._stage1", new=AsyncMock(return_value=True)), \
+         patch("modules.hunter._stage2", new=AsyncMock(return_value={
+             "score": 8,
+             "verdict": "ok",
+             "cover_letter": "letter"
+         })), \
+         patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="resume")):
+        added = await hunter.harvest(db)
+        assert added >= 1  # should have added synthetic vacancies

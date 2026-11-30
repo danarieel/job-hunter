@@ -110,7 +110,7 @@ class Database:
 
     def add_rejected(self, data: dict, reason: str) -> bool:
         """Log a rejected vacancy. Returns False if id already exists."""
-        if self.is_seen(str(data["id"])):
+        if self.is_seen(str(data["id"])) or self._is_rejected_seen(str(data["id"])):
             return False
         now = _now()
         with self._connect() as conn:
@@ -134,6 +134,13 @@ class Database:
                 ),
             )
         return True
+
+    def _is_rejected_seen(self, vacancy_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM rejected_vacancies WHERE id = ?", (vacancy_id,)
+            ).fetchone()
+        return row is not None
 
     def get_rejected(self, limit: int = 50) -> list[sqlite3.Row]:
         """List recently rejected vacancies for review."""

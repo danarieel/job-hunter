@@ -4,3 +4,4 @@ aiogram
 telethon
 httpx
 pytest
+pytest-asyncio

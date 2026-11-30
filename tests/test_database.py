@@ -1,6 +1,4 @@
 """Tests for the SQLite storage layer."""
-import tempfile
-import os
 import pytest
 
 from modules.database import Database, VALID_STATUSES
@@ -49,3 +47,34 @@ def test_status_transitions(db):
 def test_invalid_status_rejected(db):
     with pytest.raises(ValueError):
         db.set_status("hh_123", "bogus")
+
+
+def test_rejected_reasons(db):
+    """Rejected vacancies store reason field."""
+    v = {
+        "id": "test_1",
+        "source": "hh",
+        "title": "Test",
+        "employer": "ACME",
+        "url": "https://hh.ru/vacancy/1",
+        "description": "desc",
+        "score": 3,
+        "verdict": "low",
+        "cover_letter": "letter",
+    }
+    assert db.add_rejected(v, reason="stage1") is True
+    # duplicate rejected not re-added
+    assert db.add_rejected(v, reason="stage2_score") is False
+    rejected = db.get_rejected(limit=10)
+    assert len(rejected) == 1
+    assert rejected[0]["reason"] == "stage1"
+    assert rejected[0]["id"] == "test_1"
+
+
+def test_stats(db):
+    db.add_vacancy({"id": "a1", "title": "T", "employer": "E", "url": "u"}, status="new")
+    db.add_vacancy({"id": "a2", "title": "T", "employer": "E", "url": "u"}, status="new")
+    db.set_status("a1", "approved")
+    stats = db.stats()
+    assert stats.get("new") == 1
+    assert stats.get("approved") == 1
