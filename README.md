@@ -12,15 +12,17 @@
 <a id="english"></a>
 ## 🇬🇧 English
 
-An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru, filters them with a two‑stage LLM pipeline (**OpenRouter / `meta-llama/llama-3.1-8b-instruct:free`** — free cloud model, no local Ollama needed), and sends finalists to Telegram with a ready‑to‑send cover letter. You only tap **✅ Approve** or **⏭️ Skip**.
+An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru, filters them with a two‑stage LLM pipeline (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — free cloud model, no local Ollama needed), and sends finalists to Telegram with a ready‑to‑send cover letter. You only tap **✅ Approve** or **⏭️ Skip**.
+
+> **No hh.ru token? No problem.** If the hh.ru token is missing or the API is blocked (DDoS‑Guard), the pipeline automatically switches to a built‑in **synthetic vacancy generator** (derived from `HH_QUERIES`) so the stage1 → stage2 → Telegram flow keeps working end‑to‑end for testing/demo.
 
 ### How it works
 
-1. **Scraping** — `hunter.py` queries the hh.ru API across your search list (SRE, Infrastructure, L2, SysAdmin Linux, DevOps remote, etc.) with `experience=between1And3` and `schedule=remote`.
+1. **Scraping** — `hunter.py` queries the hh.ru API across your search list (SRE, Infrastructure, L2, SysAdmin Linux, DevOps remote, etc.) with `experience=between1And3` and `schedule=remote`. If unavailable, it generates synthetic vacancies from the same query list.
 2. **Deduplication** — `database.py` stores vacancy IDs in SQLite, so no duplicate ever reaches you.
 3. **Two‑stage filtering** —
-   * **Stage 1 (fast)** — meta-llama/llama-3.1-8b-instruct:free (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
-   * **Stage 2 (deep)** — meta-llama/llama-3.1-8b-instruct:free (OpenRouter) compares the vacancy against your full resume from `RESUME_URL` (default `https://danarieel.github.io`, used as the ideal benchmark), assigns a score **1–10**, writes a pros/cons verdict, and generates a cover letter → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
+   * **Stage 1 (fast)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
+   * **Stage 2 (deep)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) compares the vacancy against your full resume (`RESUME_TEXT` / `RESUME_URL`), assigns a score **1–10**, writes a pros/cons verdict, and generates a grounded cover letter → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
 4. **Telegram delivery** — `bot.py` (aiogram 3) posts a card with title, company, score, verdict, cover letter and inline buttons.
 
 ### Quick start
@@ -36,18 +38,37 @@ cp .env.example .env   # fill in your Telegram token and chat ID
 python main.py
 ```
 
-Make sure Ollama is running and the model is pulled:
+The bot uses **OpenRouter** by default (no local Ollama needed). Set your free API key in `.env`:
 
 ```bash
-export OPENROUTER_API_KEY=...  # get free key at https://openrouter.ai
+export OPENROUTER_API_KEY=...   # get free key at https://openrouter.ai
+```
+
+To use a **local Ollama** instead, set `USE_OPENROUTER=false` and pull the model:
+
+```bash
+ollama pull qwen3.5:9b
+```
+
+### Demo / testing without an hh.ru token
+
+No `HH_ACCESS_TOKEN`? The bot still runs end‑to‑end. Every harvest cycle falls back to **synthetic vacancies** generated from `HH_QUERIES`, so stage1 → stage2 → Telegram stays fully functional:
+
+```bash
+python main.py --demo      # insert + send synthetic cards right away
+python main.py --check     # connectivity / model diagnostics
+python main.py --once      # single harvest cycle (real or synthetic)
 ```
 
 ### Commands
 
 | Command | Description |
 |---------|-------------|
-| `/start` | Greeting + usage hint |
+| `/start` | Greeting + save this chat for delivery |
+| `/help` | Full command reference |
 | `/status` | List current `new` / `sent` vacancies |
+| `/rejected` | Recently rejected vacancies with reasons |
+| `/stats` | Database stats (new/sent/approved/skipped/rejected) |
 | `/approve <id>` | Mark as approved |
 | `/skip <id>` | Mark as skipped |
 
@@ -63,25 +84,30 @@ job-hunter/
 ├── docker-compose.yml      # bot service (OpenRouter) + optional ollama profile
 ├── modules/
 │   ├── database.py         # SQLite: dedup + statuses
-│   ├── hunter.py           # hh.ru fetch + Ollama filtering
+│   ├── hunter.py           # hh.ru fetch + OpenRouter filtering
 │   └── prompts/
 │       ├── stage1_9b.md
 │       └── stage2_9b.md
 └── tests/
-    └── test_database.py
-```
+    ├── test_database.py
+    └── test_hunter.py
+
 <a id="russian"></a>
 ## 🇷🇺 Русский
 
-Автоматизированный пайплайн поиска работы для IT/инфраструктуры. Забирает вакансии с hh.ru, фильтрует их двухэтапной LLM‑обработкой (**OpenRouter / `meta-llama/llama-3.1-8b-instruct:free`** — бесплатная облачная модель, локального Ollama не требуется) и присылает в Telegram только финалистов с готовым сопроводительным письмом. Вам остаётся нажать **✅ Одобрить** или **⏭️ Скип**.
+Автоматизированный пайплайн поиска работы для IT/инфраструктуры. Забирает вакансии с hh.ru, фильтрует их двухэтапной LLM‑обработкой (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — бесплатная облачная модель, локального Ollama не требуется) и присылает в Telegram только финалистов с готовым сопроводительным письмом. Если нет токена HH, бот использует **синтетические вакансии**, генерируемые из ваших запросов (SRE, Infrastructure, Linux SysAdmin...).
+
+Вам остаётся нажать **✅ Одобрить** или **⏭️ Скип**.
+
+> **No hh.ru token?** Без токена HH бот работает без ошибок. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
 
 ### Как это работает
 
-1. **Сбор** — `hunter.py` опрашивает API hh.ru по вашему списку запросов (SRE, Infrastructure, L2, SysAdmin Linux, DevOps remote и т.д.) с `experience=between1And3` и `schedule=remote`.
+1. **Сбор** — `hunter.py` опрашивает API hh.ru по вашему списку запросов (SRE, Infrastructure, L2, SysAdmin Linux, DevOps remote и т.д.) с `experience=between1And3` и `schedule=remote`. Если недоступен, генерирует синтетические вакансии.
 2. **Дедупликация** — `database.py` хранит ID вакансий в SQLite, поэтому дубликаты не приходят повторно.
 3. **Двухэтапная фильтрация** —
-   * **Этап 1 (быстрый)** — meta-llama/llama-3.1-8b-instruct:free (OpenRouter) проверяет вакансию по жёсткому списку стоп‑слов и промпту релевантности → `{"relevant": true/false}`.
-   * **Этап 2 (глубокий)** — meta-llama/llama-3.1-8b-instruct:free (OpenRouter) сопоставляет вакансию с полным резюме из `RESUME_URL` (по умолчанию `https://danarieel.github.io`, используется как эталон), ставит оценку **1–10**, пишет вердикт (плюсы/минусы) и генерирует сопроводительное письмо → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
+   * **Этап 1 (быстрый)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) проверяет вакансию по жёсткому списку стоп‑слов и промпту релевантности → `{"relevant": true/false}`.
+   * **Этап 2 (глубокий)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) сопоставляет вакансию с полным резюме из `RESUME_URL` (по умолчанию `https://danarieel.github.io`, используется как эталон), ставит оценку **1–10**, пишет вердикт (плюсы/минусы) и генерирует сопроводительное письмо → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
 4. **Telegram** — `bot.py` (aiogram 3) отправляет карточку с названием, компанией, оценкой, вердиктом и кнопками.
 
 ### Быстрый старт
@@ -97,18 +123,33 @@ cp .env.example .env   # укажите TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID
 python main.py
 ```
 
-Ollama должна быть запущена, модель скачана:
+Бот использует **OpenRouter** по умолчанию (локальный Ollama не нужен). Укажите бесплатный API-ключ в `.env`:
 
 ```bash
 export OPENROUTER_API_KEY=...  # get free key at https://openrouter.ai
+```
+
+Для локального Ollama: `USE_OPENROUTER=false` и `ollama pull qwen3.5:9b`.
+
+### Демо / тестирование без токена hh.ru
+
+Без токена `HH_ACCESS_TOKEN` бот работает. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
+
+```bash
+python main.py --demo      # вставить + отправить синтетические карточки
+python main.py --check     # диагностика подключения / модели
+python main.py --once      # один цикл сбора (реальный или синтетический)
 ```
 
 ### Команды
 
 | Команда | Описание |
 |---------|----------|
-| `/start` | Приветствие и подсказка |
+| `/start` | Приветствие и сохранение чата |
+| `/help` | Полный справочник команд |
 | `/status` | Список текущих `new` / `sent` вакансий |
+| `/rejected` | Недавно отклонённые вакансии с причинами |
+| `/stats` | Статистика базы (new/sent/approved/skipped/rejected) |
 | `/approve <id>` | Пометить как одобренную |
 | `/skip <id>` | Пометить как пропущенную |
 
@@ -124,12 +165,13 @@ job-hunter/
 ├── docker-compose.yml      # бот (OpenRouter) + опциональный ollama
 ├── modules/
 │   ├── database.py         # SQLite: дедуп + статусы
-│   ├── hunter.py           # сбор с hh.ru + фильтрация Ollama
+│   ├── hunter.py           # сбор с hh.ru + фильтрация OpenRouter
 │   └── prompts/
 │       ├── stage1_9b.md
 │       └── stage2_9b.md
 └── tests/
-    └── test_database.py
+    ├── test_database.py
+    └── test_hunter.py
 ```
 
 ### Опционально: Telegram‑каналы
@@ -155,3 +197,4 @@ python main.py
 ### Лицензия
 
 MIT © danarieel
+```
