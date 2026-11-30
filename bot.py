@@ -24,14 +24,12 @@ global_dp: Optional[Dispatcher] = None
 db: Optional[Database] = None
 
 
-def _vacancy_keyboard(vid: str) -> InlineKeyboardMarkup:
-    """Buttons: Approve and Skip for a given vacancy id."""
+def _main_menu() -> InlineKeyboardMarkup:
+    """Main menu: status, rejected list."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [
-                InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{vid}"),
-                InlineKeyboardButton(text="⏭️ Скип", callback_data=f"skip:{vid}"),
-            ]
+            [InlineKeyboardButton(text="📋 Статус", callback_data="menu:status")],
+            [InlineKeyboardButton(text="❌ Отклонённые", callback_data="menu:rejected")],
         ]
     )
 
@@ -63,10 +61,11 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 db.set_setting("chat_id", str(m.chat.id))
             except Exception:
                 pass
-        await m.answer(
+                await m.answer(
             "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
-            "Используй /status, /approve &lt;id&gt;, /skip &lt;id&gt;.",
+            "Используй /status, /rejected, /approve <id>, /skip <id>.",
             parse_mode="HTML",
+            reply_markup=_main_menu(),
         )
 
     @dispatcher.message(Command("status"))
@@ -106,6 +105,49 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
         db.set_status(parts[1], "skipped")
         await m.answer(f"Вакансия {parts[1]} → <b>skipped</b>", parse_mode="HTML")
+
+    @dispatcher.message(Command("rejected"))
+    async def cmd_rejected(m: types.Message):
+        if not db:
+            await m.answer("База данных не инициализирована.")
+            return
+        rows = db.get_rejected(limit=20)
+        if not rows:
+            await m.answer("Отклонённых вакансий пока нет.")
+            return
+        text = "Последние 20 отклонённых вакансий:\n"
+        for r in rows:
+            score = r["score"] if r["score"] is not None else "—"
+            reason = r["reason"] or "?"
+            text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={reason}\n"
+        await m.answer(text, parse_mode="HTML")
+
+    @dispatcher.callback_query(F.data.startswith("menu:"))
+    async def on_menu(q: types.CallbackQuery):
+        action = q.data.split(":", 1)[1]
+        if not db:
+            await q.answer("Ошибка БД", show_alert=True)
+            return
+        if action == "status":
+            rows = db.get_pending()
+            if not rows:
+                await q.message.edit_text("Новых вакансий нет.", reply_markup=_main_menu())
+            else:
+                text = "Текущие вакансии (new/sent):\n"
+                for r in rows[:10]:
+                    text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={r['score']}\n"
+                await q.message.edit_text(text, reply_markup=_main_menu())
+        elif action == "rejected":
+            rows = db.get_rejected(limit=20)
+            if not rows:
+                await q.message.edit_text("Отклонённых вакансий пока нет.", reply_markup=_main_menu())
+            else:
+                text = "Последние 20 отклонённых:\n"
+                for r in rows:
+                    score = r["score"] if r["score"] is not None else "—"
+                    text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={r['reason']}\n"
+                await q.message.edit_text(text, reply_markup=_main_menu())
+        await q.answer()
 
     @dispatcher.callback_query(F.data.startswith("approve:"))
     async def on_approve(q: types.CallbackQuery):

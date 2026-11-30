@@ -296,6 +296,9 @@ async def harvest(db) -> int:
     """
     Full cycle: fetch hh.ru → dedup → stage1 → stage2 → save.
     Returns number of newly added vacancies.
+
+    Rejected vacancies are persisted in the `rejected_vacancies` table so the
+    user can audit the filter quality (/rejected).
     """
     added = 0
     async with httpx.AsyncClient() as client:
@@ -310,18 +313,21 @@ async def harvest(db) -> int:
         for v in vacancies:
             if db.is_seen(v["id"]):
                 continue
-            if not await _stage1(client, v):
+            stage1_ok = await _stage1(client, v)
+            if not stage1_ok:
+                db.add_rejected(v, reason="stage1")
                 continue
             enriched = await _stage2(client, v, resume_text)
-            if enriched["score"] < config.SCORE_THRESHOLD:
+            score = int(enriched.get("score") or 0)
+            if score < config.SCORE_THRESHOLD:
+                enriched["score"] = score
+                db.add_rejected(v, reason="stage2_score")
                 continue
             v.update(enriched)
             if db.add_vacancy(v):
                 added += 1
     log.info("Added %d new vacancies", added)
     return added
-
-
 async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: int = 30) -> list[dict]:
     """Read public Telegram channels via Telethon (requires auth credentials)."""
     if not config.USE_TELEGRAM_CHANNELS:

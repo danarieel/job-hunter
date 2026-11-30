@@ -25,6 +25,20 @@ CREATE TABLE IF NOT EXISTS vacancies (
     updated_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_status ON vacancies(status);
+CREATE TABLE IF NOT EXISTS rejected_vacancies (
+    id             TEXT PRIMARY KEY,
+    source         TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    employer       TEXT NOT NULL,
+    url            TEXT NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    score          INTEGER,
+    verdict        TEXT,
+    cover_letter  TEXT,
+    reason         TEXT NOT NULL,  -- stage1 | stage2_score | stage2_missing
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rejected_created ON rejected_vacancies(created_at);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -66,7 +80,7 @@ class Database:
             ).fetchone()
         return row is not None
 
-    def add_vacancy(self, data: dict) -> bool:
+    def add_vacancy(self, data: dict, status: str = "new") -> bool:
         """Insert a new vacancy. Returns False if id already exists (dedup)."""
         if self.is_seen(str(data["id"])):
             return False
@@ -76,7 +90,7 @@ class Database:
                 """INSERT INTO vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     str(data["id"]),
                     data.get("source", "hh"),
@@ -87,11 +101,47 @@ class Database:
                     data.get("score"),
                     data.get("verdict"),
                     data.get("cover_letter") or "",
+                    status,
                     now,
                     now,
                 ),
             )
         return True
+
+    def add_rejected(self, data: dict, reason: str) -> bool:
+        """Log a rejected vacancy. Returns False if id already exists."""
+        if self.is_seen(str(data["id"])):
+            return False
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO rejected_vacancies
+                   (id, source, title, employer, url, description,
+                    score, verdict, cover_letter, reason, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    str(data["id"]),
+                    data.get("source", "hh"),
+                    data.get("title", ""),
+                    data.get("employer", ""),
+                    data.get("url", ""),
+                    data.get("description", ""),
+                    data.get("score"),
+                    data.get("verdict"),
+                    data.get("cover_letter") or "",
+                    reason,
+                    now,
+                ),
+            )
+        return True
+
+    def get_rejected(self, limit: int = 50) -> list[sqlite3.Row]:
+        """List recently rejected vacancies for review."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT * FROM rejected_vacancies ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
 
     def get_pending(self) -> list[sqlite3.Row]:
         """List pending (new or sent) vacancies for status display / approval."""
