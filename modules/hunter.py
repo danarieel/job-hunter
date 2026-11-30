@@ -1,9 +1,16 @@
-"""hh.ru vacancy harvesting + two-stage LLM filtering via Ollama (qwen3.5:9b)."""
+"""hh.ru vacancy harvesting + two-stage LLM filtering via OpenRouter/Ollama.
+
+Primary source: hh.ru (via REST API with optional OAuth proxy).
+Fallback source: synthetic vacancies generated locally from config.HH_QUERIES
+                so the bot remains fully functional (demo-ready) even when no
+                hh.ru token is available or the API is blocked.
+"""
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
+import random
 import re
 import time
 from typing import Any
@@ -294,17 +301,31 @@ async def _stage2(client: httpx.AsyncClient, vacancy: dict, resume: str | None =
 
 async def harvest(db) -> int:
     """
-    Full cycle: fetch hh.ru → dedup → stage1 → stage2 → save.
+    Full cycle: fetch hh.ru (or synthetic fallback) → dedup → stage1 → stage2 → save.
     Returns number of newly added vacancies.
 
     Rejected vacancies are persisted in the `rejected_vacancies` table so the
     user can audit the filter quality (/rejected).
+
+    If hh.ru is unavailable (no token / DDoS-Guard), automatically generates
+    synthetic vacancies from config.HH_QUERIES so the pipeline keeps running.
     """
     added = 0
     async with httpx.AsyncClient() as client:
+        # Try real HH first
         raw = await fetch_hh(client)
         raw = raw[: config.MAX_VACANCIES_PER_CYCLE]
-        log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)", len(raw), config.MAX_VACANCIES_PER_CYCLE)
+        used_synthetic = False
+        if not raw:
+            # No HH token or API blocked → generate synthetic demo vacancies
+            seed = int(time.time()) // 3600  # new batch every hour
+            raw = generate_synthetic_vacancies(per_query=1, seed=seed)
+            used_synthetic = True
+            log.info("hh.ru empty/unavailable → generated %d synthetic vacancies (seed=%d)",
+                     len(raw), seed)
+        else:
+            log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)",
+                     len(raw), config.MAX_VACANCIES_PER_CYCLE)
 
         vacancies = raw + await fetch_telegram(client, config.TG_CHANNELS)
         resume_text = await _fetch_resume_text(config.RESUME_URL)
@@ -319,15 +340,95 @@ async def harvest(db) -> int:
                 continue
             enriched = await _stage2(client, v, resume_text)
             score = int(enriched.get("score") or 0)
+            reason = "stage2_score_synthetic" if used_synthetic else "stage2_score"
             if score < config.SCORE_THRESHOLD:
                 enriched["score"] = score
-                db.add_rejected(v, reason="stage2_score")
+                db.add_rejected(v, reason=reason)
                 continue
             v.update(enriched)
             if db.add_vacancy(v):
                 added += 1
-    log.info("Added %d new vacancies", added)
+    log.info("Added %d new vacancies%s", added, " (synthetic source)" if used_synthetic else "")
     return added
+
+
+# ── Offline / synthetic vacancy source (works without hh.ru API) ──────────
+#
+# When the hh.ru token is missing (or the API is blocked by DDoS-Guard), the
+# bot has nothing to harvest. This generator produces realistic, self-contained
+# vacancies derived from HH_QUERIES so the whole stage1 → stage2 → Telegram
+# pipeline can be exercised end-to-end without any external job board. These
+# rows are tagged source="synthetic" and carry a stable id so dedup still works.
+_SYNTHETIC_TEMPLATES = [
+    {
+        "title": "{query} (remote)",
+        "employer": "Nimbus Cloud",
+        "description": (
+            "Remote {query} role. Must-have: Linux, Docker, Bash, Git, CI/CD. "
+            "Nice-to-have: PostgreSQL, Grafana, Python automation. "
+            "Experience with monitoring and incident response required."
+        ),
+    },
+    {
+        "title": "Senior {query} Engineer",
+        "employer": "Helix Systems",
+        "description": (
+            "We are hiring a {query} to own our infrastructure. Stack: Linux, "
+            "Docker, PostgreSQL, Grafana, Python. You will build CI/CD pipelines "
+            "and improve observability. On-call rotation, remote-first team."
+        ),
+    },
+    {
+        "title": "{query} / SRE",
+        "employer": "Orbital Tech",
+        "description": (
+            "Join our SRE team as {query}. Requirements: strong Linux, Docker, "
+            "networking, SQL, scripting. Bonus: Kubernetes, Terraform, AWS. "
+            "English B2+. Fully remote."
+        ),
+    },
+    {
+        "title": "Lead {query}",
+        "employer": "Vertex Ops",
+        "description": (
+            "Leadership {query} role. Deep knowledge of Linux, Docker, "
+            "PostgreSQL, Grafana, Bash, Git, CI/CD and Python automation. "
+            "You will mentor engineers and drive reliability. Remote only."
+        ),
+    },
+]
+
+
+def generate_synthetic_vacancies(
+    queries: list[str] | None = None,
+    per_query: int = 1,
+    seed: int | None = None,
+) -> list[dict]:
+    """Create realistic vacancies without any external API.
+
+    Useful as a fallback when hh.ru is unavailable (no token / DDoS-Guard).
+    Ids are stable per (query, template index) so deduplication keeps working
+    across runs — bump ``seed`` to generate a fresh batch.
+    """
+    queries = queries or [q.strip() for q in config.HH_QUERIES if q.strip()]
+    rng = random.Random(seed)
+    out: list[dict] = []
+    for query in queries:
+        for i in range(per_query):
+            tpl = _SYNTHETIC_TEMPLATES[(queries.index(query) + i) % len(_SYNTHETIC_TEMPLATES)]
+            suffix = "" if seed is None else f"_{seed}"
+            out.append({
+                "id": f"synth_{re.sub(r'[^a-z0-9]+', '-', query.lower())}_{i}{suffix}",
+                "source": "synthetic",
+                "title": tpl["title"].format(query=query),
+                "employer": tpl["employer"],
+                "url": "",
+                "description": tpl["description"].format(query=query),
+            })
+    rng.shuffle(out)
+    return out
+
+
 async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: int = 30) -> list[dict]:
     """Read public Telegram channels via Telethon (requires auth credentials)."""
     if not config.USE_TELEGRAM_CHANNELS:

@@ -193,36 +193,29 @@ if __name__ == "__main__":
             db = Database(config.DB_PATH)
             db.init()
             now = datetime.now(timezone.utc).isoformat()
-            rows = [
-                {
-                    "id": "demo_1",
-                    "source": "demo",
-                    "title": "SRE / Infrastructure Engineer",
-                    "employer": "Cloud Tech Inc.",
-                    "url": "",
-                    "description": "Sample remote SRE role requiring Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama.",
-                    "score": 8,
-                    "verdict": "Good match — strong devops skills, fits remote schedule.",
-                    "cover_letter": "Здравствуйте! Откликаюсь на вашу SRE-вакансию. По моему резюме: Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama; опыт в L2 Support & Operations и переход в Infrastructure & AI Ops. Готов обсудить детали.",
-                    "status": "new",
-                    "created_at": now,
-                    "updated_at": now,
-                },
-                {
-                    "id": "demo_2",
-                    "source": "demo",
-                    "title": "DevOps Engineer (Linux)",
-                    "employer": "AWS Remote Team",
-                    "url": "",
-                    "description": "Remote DevOps engineer handling CI/CD pipelines on AWS, Linux servers.",
+            # Demo mode: generate synthetic vacancies from configured queries (works without HH API).
+            synthetic = hunter.generate_synthetic_vacancies(per_query=1, seed=1)
+            rows = []
+            for v in synthetic[:2]:
+                rows.append({
+                    "id": v["id"],
+                    "source": v["source"],
+                    "title": v["title"],
+                    "employer": v["employer"],
+                    "url": v["url"],
+                    "description": v["description"],
                     "score": 7,
-                    "verdict": "Strong fit — DevOps + Linux, matches remote schedule.",
-                    "cover_letter": "Здравствуйте! Откликаюсь на DevOps-вакансию. По резюме: Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama; SQL, Bash, Git, CI/CD. Опыт в fintech/Web3/SOC. Готов к удалённой работе.",
+                    "verdict": f"Demo: strong infra fit for {v['title'][:60]}.",
+                    "cover_letter": (
+                        "Здравствуйте! (Демо-режим) Откликаюсь на позицию. "
+                        "В моём резюме: Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama; "
+                        "SQL, Bash, Git, CI/CD. Опыт в L2 Support & Operations и Fintech/Web3/SOC. "
+                        "Готов обсудить детали."
+                    ),
                     "status": "new",
                     "created_at": now,
                     "updated_at": now,
-                },
-            ]
+                })
             for row in rows:
                 db.add_vacancy(row)
             bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
