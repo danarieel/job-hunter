@@ -49,6 +49,7 @@ async def _one_harvest(db: Database) -> int:
         log.exception("Harvest cycle failed")
         return 0
 
+
 async def periodic_harvest(db: Database, interval: int = 900) -> None:
     """Background task: periodically fetch & filter vacancies, then push cards.
     interval is seconds between cycles (default 900 = 15 min)."""
@@ -64,6 +65,9 @@ async def periodic_harvest(db: Database, interval: int = 900) -> None:
 async def _run_checks() -> None:
     """Run health checks: Telegram token, OpenRouter / Ollama connectivity, HH API status."""
     log.info("Running checks...")
+
+    db = Database(config.DB_PATH)
+    db.init()
 
     # Telegram bot token
     if not config.TELEGRAM_BOT_TOKEN:
@@ -85,11 +89,9 @@ async def _run_checks() -> None:
 
     # OpenRouter / Ollama connectivity
     if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
-        # OpenRouter: check API key is valid via a light request
         try:
             import httpx
             async with httpx.AsyncClient() as tc:
-                # ping request with a tiny prompt to verify key works
                 resp = await tc.post(
                     f"{config.OPENROUTER_BASE_URL}/chat/completions",
                     json={
@@ -108,7 +110,6 @@ async def _run_checks() -> None:
         except Exception as e:
             log.warning("Could not contact OpenRouter API: %s", e)
     else:
-        # Legacy: check local Ollama
         try:
             import httpx
             async with httpx.AsyncClient() as tc:
@@ -144,6 +145,21 @@ async def main() -> None:
     dp = Dispatcher()
     tg_bot.setup(bot, dp, db)
 
+    # Start polling in background so bot session is active for send_pending_cards
+    async def _poll():
+        while True:
+            try:
+                await dp.start_polling(bot)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.exception("Telegram polling crashed: %s", e)
+                log.info("Reconnecting in 5 seconds...")
+                await asyncio.sleep(5)
+
+    poll_task = asyncio.create_task(_poll())
+    await asyncio.sleep(3)  # give session time to initialize
+
     # Run immediate harvest on start (visible right away)
     added = await _one_harvest(db)
     if added:
@@ -154,16 +170,8 @@ async def main() -> None:
     log.info("Starting background harvest every %s seconds", env_interval)
     asyncio.create_task(periodic_harvest(db, env_interval))
 
-    log.info("Starting Telegram polling (auto-reconnect on network errors)...")
-    while True:
-        try:
-            await dp.start_polling(bot)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            log.exception("Telegram polling crashed: %s", e)
-            log.info("Reconnecting in 5 seconds...")
-            await asyncio.sleep(5)
+    # Keep running
+    await poll_task
 
 
 if __name__ == "__main__":
@@ -181,7 +189,6 @@ if __name__ == "__main__":
 
     elif len(sys.argv) > 1 and sys.argv[1] == "--demo":
         # Demo mode: insert synthetic vacancies directly into the DB and send cards.
-        # Useful when hh.ru is blocked (e.g. DDoS-Guard).
         async def _demo():
             db = Database(config.DB_PATH)
             db.init()
@@ -189,28 +196,28 @@ if __name__ == "__main__":
             rows = [
                 {
                     "id": "demo_1",
-                    "source": "telegram",
+                    "source": "demo",
                     "title": "SRE / Infrastructure Engineer",
                     "employer": "Cloud Tech Inc.",
-                    "url": "https://t.me/demo",
+                    "url": "",
                     "description": "Sample remote SRE role requiring Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama.",
                     "score": 8,
                     "verdict": "Good match — strong devops skills, fits remote schedule.",
-                    "cover_letter": "Hi! I found your posting. I have 4+ years infra experience, love Linux/Docker/Grafana, and am ready to help with infrastructure ops. Please review.",
+                    "cover_letter": "Здравствуйте! Откликаюсь на вашу SRE-вакансию. По моему резюме: Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama; опыт в L2 Support & Operations и переход в Infrastructure & AI Ops. Готов обсудить детали.",
                     "status": "new",
                     "created_at": now,
                     "updated_at": now,
                 },
                 {
                     "id": "demo_2",
-                    "source": "telegram",
+                    "source": "demo",
                     "title": "DevOps Engineer (Linux)",
                     "employer": "AWS Remote Team",
-                    "url": "https://t.me/demo2",
+                    "url": "",
                     "description": "Remote DevOps engineer handling CI/CD pipelines on AWS, Linux servers.",
                     "score": 7,
                     "verdict": "Strong fit — DevOps + Linux, matches remote schedule.",
-                    "cover_letter": "Hello! Your DevOps job listing caught my eye. I have extensive experience with Linux, Docker, Kubernetes, and AWS. Ready to jump in remotely.",
+                    "cover_letter": "Здравствуйте! Откликаюсь на DevOps-вакансию. По резюме: Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama; SQL, Bash, Git, CI/CD. Опыт в fintech/Web3/SOC. Готов к удалённой работе.",
                     "status": "new",
                     "created_at": now,
                     "updated_at": now,
@@ -221,9 +228,16 @@ if __name__ == "__main__":
             bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
             dp = Dispatcher()
             tg_bot.setup(bot, dp, db)
+            task = asyncio.create_task(dp.start_polling(bot))
+            await asyncio.sleep(3)  # let session initialize
             sent = await tg_bot.send_pending_cards()
-            log.info("Demo sent %d cards to Telegram", sent)
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
             await bot.session.close()
+            log.info("Demo sent %d cards to Telegram", sent)
         asyncio.run(_demo())
 
     else:

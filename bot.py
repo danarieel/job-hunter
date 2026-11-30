@@ -34,15 +34,40 @@ def _main_menu() -> InlineKeyboardMarkup:
     )
 
 
+def _vacancy_keyboard(vid: str) -> InlineKeyboardMarkup:
+    """Buttons: Approve and Skip for a given vacancy id."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{vid}"),
+                InlineKeyboardButton(text="⏭️ Скип", callback_data=f"skip:{vid}"),
+            ]
+        ]
+    )
+
+
 def _format_card(v: dict) -> str:
     """Human-readable card text for a vacancy."""
+    source = v.get("source", "")
+    url = v.get("url") or ""
+    if source == "hh":
+        url = f"https://hh.ru/vacancy/{v.get('id', '')}"
+        link_label = "Открыть на hh.ru"
+    elif source == "telegram":
+        link_label = "Открыть в Telegram"
+        if not url:
+            url = "#"
+    else:
+        link_label = "Демо-вакансия (пример)"
+        url = "#"
+
     lines = [
         f"<b>{v.get('title', '')}</b>",
         f"Компания: {v.get('employer', '')}",
         f"Оценка: {v.get('score', 0)}/10",
         f"Вердикт: {v.get('verdict', '-')}",
         "",
-        f"<a href='{v.get('url', '#')}'>Открыть на hh.ru</a>",
+        f"<a href='{url}'>{link_label}</a>",
         "",
         "Сопроводительное письмо:",
         v.get("cover_letter", "-"),
@@ -61,7 +86,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 db.set_setting("chat_id", str(m.chat.id))
             except Exception:
                 pass
-                await m.answer(
+        await m.answer(
             "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
             "Используй /status, /rejected, /approve <id>, /skip <id>.",
             parse_mode="HTML",
