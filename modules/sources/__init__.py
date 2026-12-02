@@ -1,0 +1,276 @@
+"""
+Pluggable vacancy sources with rate limiting, retries, and circuit breaker.
+Each source implements the Source protocol.
+"""
+from __future__ import annotations
+
+import abc
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Optional
+
+import httpx
+from tenacity import (
+    before_sleep_log,
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class Vacancy:
+    id: str
+    source: str
+    title: str
+    employer: str
+    url: str
+    description: str = ""
+    salary_min: Optional[int] = None
+    salary_max: Optional[int] = None
+    currency: str = "RUB"
+    location: str = ""
+    remote: bool = False
+    experience: str = ""
+    skills: list[str] = field(default_factory=list)
+    posted_at: Optional[datetime] = None
+    raw: dict = field(default_factory=dict)
+
+    def to_db_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "source": self.source,
+            "title": self.title,
+            "employer": self.employer,
+            "url": self.url,
+            "description": self.description,
+            "score": None,
+            "verdict": None,
+            "cover_letter": None,
+        }
+
+
+class RateLimiter:
+    """Token-bucket rate limiter with burst allowance."""
+
+    def __init__(self, rate: float, burst: int = 1):
+        self.rate = rate
+        self.burst = burst
+        self._tokens = float(burst)
+        self._last = time.monotonic()
+        self._lock = asyncio.Lock()
+
+    async def acquire(self) -> None:
+        async with self._lock:
+            now = time.monotonic()
+            elapsed = now - self._last
+            self._tokens = min(self.burst, self._tokens + elapsed * self.rate)
+            if self._tokens >= 1:
+                self._tokens -= 1
+                self._last = now
+                return
+            wait_time = (1 - self._tokens) / self.rate
+            self._tokens = 0
+            self._last = now
+        await asyncio.sleep(wait_time)
+
+
+class CircuitBreaker:
+    """Prevents hammering a failing source."""
+
+    def __init__(self, failure_threshold: int = 5, recovery_timeout: float = 60.0, half_open_max_calls: int = 3):
+        self.failure_threshold = failure_threshold
+        self.recovery_timeout = recovery_timeout
+        self.half_open_max_calls = half_open_max_calls
+        self._failures = 0
+        self._last_failure = None
+        self._state = "closed"
+        self._half_open_calls = 0
+        self._lock = asyncio.Lock()
+
+    @property
+    def state(self) -> str:
+        if self._state == "open":
+            if self._last_failure and time.monotonic() - self._last_failure >= self.recovery_timeout:
+                self._state = "half-open"
+                self._half_open_calls = 0
+        return self._state
+
+    async def record_success(self) -> None:
+        async with self._lock:
+            if self._state == "half-open":
+                self._half_open_calls += 1
+                if self._half_open_calls >= self.half_open_max_calls:
+                    self._state = "closed"
+                    self._failures = 0
+                    self._half_open_calls = 0
+                    log.info("Circuit breaker CLOSED")
+            else:
+                self._failures = 0
+
+    async def record_failure(self) -> None:
+        async with self._lock:
+            self._failures += 1
+            self._last_failure = time.monotonic()
+            if self._state == "half-open":
+                self._state = "open"
+                self._half_open_calls = 0
+                log.warning("Circuit breaker OPEN (half-open failure)")
+            elif self._failures >= self.failure_threshold:
+                self._state = "open"
+                log.warning(f"Circuit breaker OPEN after {self._failures} failures")
+
+    async def can_execute(self) -> bool:
+        return self.state != "open"
+
+
+class BaseSource(abc.ABC):
+    """Abstract base for all vacancy sources. Subclasses must implement `fetch_vacancies`."""
+
+    SOURCE_KEY: str = "base"
+    BASE_URL: str = ""
+    DEFAULT_HEADERS: dict = {}
+    RATE_LIMIT: float = 1.0
+    BURST: int = 2
+    TIMEOUT: float = 30.0
+    MAX_RETRIES: int = 3
+
+    def __init__(
+        self,
+        *,
+        rate_limit: Optional[float] = None,
+        burst: Optional[int] = None,
+        timeout: Optional[float] = None,
+        max_retries: Optional[int] = None,
+        headers: Optional[dict] = None,
+        proxy: Optional[str] = None,
+    ):
+        self.rate_limiter = RateLimiter(
+            rate=rate_limit or self.RATE_LIMIT,
+            burst=burst or self.BURST,
+        )
+        self.circuit = CircuitBreaker()
+        self.timeout = timeout or self.TIMEOUT
+        self.max_retries = max_retries or self.MAX_RETRIES
+        self._headers = {**self.DEFAULT_HEADERS, **(headers or {})}
+        self._proxy = proxy
+        self._client: Optional[httpx.AsyncClient] = None
+        self._stats = {
+            "requests": 0,
+            "success": 0,
+            "errors": 0,
+            "rate_limited": 0,
+            "circuit_open": 0,
+        }
+
+    async def __aenter__(self) -> "BaseSource":
+        self._client = httpx.AsyncClient(
+            timeout=self.timeout,
+            proxy=self._proxy,
+            headers=self._headers,
+            follow_redirects=True,
+        )
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        if self._client:
+            await self._client.aclose()
+
+    async def search(
+        self,
+        query: str,
+        *,
+        page: int = 0,
+        per_page: int = 50,
+        **extra_params,
+    ) -> list[Vacancy]:
+        if not await self.circuit.can_execute():
+            self._stats["circuit_open"] += 1
+            raise CircuitOpenError(f"Circuit breaker open for {self.SOURCE_KEY}")
+
+        await self.rate_limiter.acquire()
+
+        try:
+            vacancies = await self._fetch_with_retry(query, page, per_page, **extra_params)
+            self._stats["success"] += 1
+            await self.circuit.record_success()
+            return vacancies
+        except RateLimitError:
+            self._stats["rate_limited"] += 1
+            await self.circuit.record_failure()
+            raise
+        except Exception:
+            self._stats["errors"] += 1
+            await self.circuit.record_failure()
+            raise
+
+    async def _fetch_with_retry(
+        self,
+        query: str,
+        page: int,
+        per_page: int,
+        **extra,
+    ) -> list[Vacancy]:
+        @retry(
+            wait=wait_exponential_jitter(initial=1, max=30),
+            stop=stop_after_attempt(self.max_retries),
+            retry=retry_if_exception_type((httpx.RequestError, httpx.HTTPStatusError, RateLimitError)),
+            before_sleep=before_sleep_log(log, logging.WARNING),
+            reraise=True,
+        )
+        async def _do() -> list[Vacancy]:
+            self._stats["requests"] += 1
+            if not self._client:
+                raise RuntimeError("Source not entered (use async with)")
+            return await self.fetch_vacancies(query, page, per_page, **extra)
+        return await _do()
+
+    @abc.abstractmethod
+    async def fetch_vacancies(
+        self,
+        query: str,
+        page: int,
+        per_page: int,
+        **extra_params,
+    ) -> list[Vacancy]:
+        ...
+
+    def get_stats(self) -> dict:
+        return {**self._stats, "circuit_state": self.circuit.state}
+class SourceError(Exception):
+    pass
+
+
+class RateLimitError(SourceError):
+    pass
+
+
+class CircuitOpenError(SourceError):
+    pass
+
+
+_SOURCE_REGISTRY: dict[str, type[BaseSource]] = {}
+
+
+def register_source(cls: type[BaseSource]) -> type[BaseSource]:
+    """Decorator to register a source class."""
+    _SOURCE_REGISTRY[cls.SOURCE_KEY] = cls
+    return cls
+
+
+def get_source(key: str, **kwargs) -> BaseSource:
+    """Instantiate a registered source by key."""
+    if key not in _SOURCE_REGISTRY:
+        raise ValueError(f"Unknown source: {key}. Available: {list(_SOURCE_REGISTRY)}")
+    return _SOURCE_REGISTRY[key](**kwargs)
+
+
+def list_sources() -> list[str]:
+    """List registered source keys."""
+    return list(_SOURCE_REGISTRY.keys())

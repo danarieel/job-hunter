@@ -2,6 +2,7 @@
 """Entry point for Job Hunter AI Career Agent."""
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import sys
@@ -13,14 +14,17 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from dotenv import load_dotenv
+
 load_dotenv(ROOT / ".env")
 
-import config
-from modules.database import Database
-from modules import hunter
-import bot as tg_bot
-
 from aiogram import Bot, Dispatcher
+from aiogram.client.session.aiohttp import AiohttpSession
+
+import bot as tg_bot
+import config
+from modules import hunter
+from modules.database import Database
+from modules.verify import run_all_verifications
 
 logging.basicConfig(
     level=logging.INFO,
@@ -37,11 +41,14 @@ def _parse_interval() -> int:
         return 900
 
 
-async def _one_harvest(db: Database) -> int:
+async def _one_harvest(db: Database, sources: list[str] | None = None) -> int:
     """Run a single harvest cycle, log details, return number of added vacancies."""
     try:
-        log.info("Starting harvest cycle...")
-        added = await hunter.harvest(db)
+        log.info("Starting harvest cycle (sources=%s)...", sources or "all")
+        if sources and sources != ["all"]:
+            added = await hunter.harvest_all_sources(db, sources)
+        else:
+            added = await hunter.harvest(db)
         sent = await tg_bot.send_pending_cards()
         log.info("Harvest done: added %d new, sent %d cards to Telegram", added, sent)
         return added
@@ -50,12 +57,12 @@ async def _one_harvest(db: Database) -> int:
         return 0
 
 
-async def periodic_harvest(db: Database, interval: int = 900) -> None:
+async def periodic_harvest(db: Database, interval: int = 900, sources: list[str] | None = None) -> None:
     """Background task: periodically fetch & filter vacancies, then push cards.
     interval is seconds between cycles (default 900 = 15 min)."""
     while True:
         try:
-            await _one_harvest(db)
+            await _one_harvest(db, sources=sources)
         except Exception:
             log.exception("Harvest loop error")
         log.info("Sleeping %ss until next harvest cycle", interval)
@@ -141,7 +148,10 @@ async def main() -> None:
     db = Database(config.DB_PATH)
     db.init()
 
-    bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
+    bot = Bot(
+        token=config.TELEGRAM_BOT_TOKEN,
+        session=AiohttpSession(proxy=config.TELEGRAM_PROXY) if config.TELEGRAM_PROXY else None,
+    )
     dp = Dispatcher()
     tg_bot.setup(bot, dp, db)
 
@@ -149,7 +159,14 @@ async def main() -> None:
     async def _poll():
         while True:
             try:
-                await dp.start_polling(bot)
+                await asyncio.wait_for(
+                    dp.start_polling(bot, drop_pending_updates=True),
+                    timeout=30,
+                )
+            except asyncio.TimeoutError:
+                log.error("Polling timed out waiting for Telegram response; reconnecting")
+                await asyncio.sleep(5)
+                continue
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -168,26 +185,39 @@ async def main() -> None:
     # Launch continuous harvesting in background
     env_interval = _parse_interval()
     log.info("Starting background harvest every %s seconds", env_interval)
-    asyncio.create_task(periodic_harvest(db, env_interval))
+    asyncio.create_task(periodic_harvest(db, env_interval, sources=args.sources))
 
     # Keep running
     await poll_task
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "--check":
+    parser = argparse.ArgumentParser(description="Job Hunter AI Career Agent")
+    parser.add_argument("--sources", nargs="+", default=None,
+                        choices=["hh", "habr", "telegram", "synthetic", "all"],
+                        help="Which sources to harvest (default: all)")
+    parser.add_argument("--verify", action="store_true", help="Run verification suite and exit")
+    args, _ = parser.parse_known_args(sys.argv[1:])
+
+    if args.verify:
+        report = asyncio.run(run_all_verifications())
+        print(report.summary())
+        sys.exit(0 if report.passed else 1)
+
+    if "--check" in sys.argv:
         log.info("Running --check diagnostics...")
         asyncio.run(_run_checks())
         sys.exit(0)
 
-    if len(sys.argv) > 1 and sys.argv[1] == "--once":
+    if "--once" in sys.argv:
         async def _once():
             db = Database(config.DB_PATH)
             db.init()
-            await _one_harvest(db)
+            await _one_harvest(db, sources=args.sources)
         asyncio.run(_once())
+        sys.exit(0)
 
-    elif len(sys.argv) > 1 and sys.argv[1] == "--demo":
+    if "--demo" in sys.argv:
         # Demo mode: insert synthetic vacancies directly into the DB and send cards.
         async def _demo():
             db = Database(config.DB_PATH)
@@ -218,10 +248,13 @@ if __name__ == "__main__":
                 })
             for row in rows:
                 db.add_vacancy(row)
-            bot = Bot(token=config.TELEGRAM_BOT_TOKEN)
+            bot = Bot(
+                token=config.TELEGRAM_BOT_TOKEN,
+                session=AiohttpSession(proxy=config.TELEGRAM_PROXY) if config.TELEGRAM_PROXY else None,
+            )
             dp = Dispatcher()
             tg_bot.setup(bot, dp, db)
-            task = asyncio.create_task(dp.start_polling(bot))
+            task = asyncio.create_task(dp.start_polling(bot, drop_pending_updates=True))
             await asyncio.sleep(3)  # let session initialize
             sent = await tg_bot.send_pending_cards()
             task.cancel()
@@ -232,6 +265,6 @@ if __name__ == "__main__":
             await bot.session.close()
             log.info("Demo sent %d cards to Telegram", sent)
         asyncio.run(_demo())
+        sys.exit(0)
 
-    else:
-        asyncio.run(main())
+    asyncio.run(main())

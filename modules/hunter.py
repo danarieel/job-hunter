@@ -13,7 +13,6 @@ import logging
 import random
 import re
 import time
-from typing import Any
 
 import httpx
 
@@ -25,6 +24,10 @@ except Exception:
     TELETHON_AVAILABLE = False
 
 import config
+from modules import security
+from modules import sources as _sources  # noqa: F401  (registers hh, habr, etc.)
+from modules.sources import habr as _habr_source  # noqa: F401
+from modules.sources import hh as _hh_source  # noqa: F401
 
 log = logging.getLogger(__name__)
 
@@ -153,7 +156,7 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
                     "model": model,
                     "messages": [
                         {"role": "system", "content": "Return only a valid JSON object. Do not add markdown."},
-                        {"role": "user", "content": prompt},
+                        {"role": "user", "content": security.scrub_payload(prompt)},
                     ],
                     "temperature": 0.1,
                     "stream": False,
@@ -181,7 +184,7 @@ async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
                 config.OLLAMA_URL,
                 json={
                     "model": config.MODEL_STAGE1,
-                    "prompt": prompt,
+                    "prompt": security.scrub_payload(prompt),
                     "format": "json",
                     "stream": False,
                     "options": {"temperature": 0.1},
@@ -283,14 +286,26 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
     return bool(data.get("relevant"))
 
 
-async def _stage2(client: httpx.AsyncClient, vacancy: dict, resume: str | None = None) -> dict:
-    """Deep evaluation: score + verdict + cover letter."""
+async def _stage2(
+    client: httpx.AsyncClient,
+    vacancy: dict,
+    resume: str | None = None,
+    feedback: list[str] | None = None,
+) -> dict:
+    """Deep evaluation: score + verdict + cover letter. Injects user feedback as in-context learning."""
     prompt = _build_prompt(2, {
         "resume": resume if resume is not None else config.RESUME_TEXT,
         "title": vacancy["title"],
         "employer": vacancy["employer"],
         "description": vacancy["description"],
     })
+    if feedback:
+        fb_lines = "\n".join(f"- {c}" for c in feedback)
+        prompt += (
+            f"\n\nУЧЁТ ОТЗЫВОВ ПОЛЬЗОВАТЕЛЯ: пользователь отклонил похожие вакансии."
+            f" При оценке этого кандидата используй эти замечания для коррекции решения."
+            f" Отклики пользователя: {fb_lines}"
+        )
     data = await _llm(client, prompt, stage=2)
     return {
         "score": int(data.get("score", 0)),
@@ -299,10 +314,12 @@ async def _stage2(client: httpx.AsyncClient, vacancy: dict, resume: str | None =
     }
 
 
-async def harvest(db) -> int:
+async def harvest(db, source: str = "all") -> int:
     """
     Full cycle: fetch hh.ru (or synthetic fallback) → dedup → stage1 → stage2 → save.
     Returns number of newly added vacancies.
+
+    source: "all" | "hh" | "telegram" | "synthetic" — filter by vacancy source.
 
     Rejected vacancies are persisted in the `rejected_vacancies` table so the
     user can audit the filter quality (/rejected).
@@ -318,7 +335,7 @@ async def harvest(db) -> int:
         used_synthetic = False
         if not raw:
             # No HH token or API blocked → generate synthetic demo vacancies
-            seed = int(time.time()) // 3600  # new batch every hour
+            seed = int(time.time())  # unique per run
             raw = generate_synthetic_vacancies(per_query=1, seed=seed)
             used_synthetic = True
             log.info("hh.ru empty/unavailable → generated %d synthetic vacancies (seed=%d)",
@@ -328,8 +345,11 @@ async def harvest(db) -> int:
                      len(raw), config.MAX_VACANCIES_PER_CYCLE)
 
         vacancies = raw + await fetch_telegram(client, config.TG_CHANNELS)
+        if source != "all":
+            vacancies = [v for v in vacancies if v.get("source") == source]
         resume_text = await _fetch_resume_text(config.RESUME_URL)
         log.info("Resume loaded: %d chars", len(resume_text))
+        feedback = db.get_recent_feedback(limit=5) if db is not None else None
 
         for v in vacancies:
             if db.is_seen(v["id"]):
@@ -338,7 +358,7 @@ async def harvest(db) -> int:
             if not stage1_ok:
                 db.add_rejected(v, reason="stage1")
                 continue
-            enriched = await _stage2(client, v, resume_text)
+            enriched = await _stage2(client, v, resume_text, feedback=feedback)
             score = int(enriched.get("score") or 0)
             reason = "stage2_score_synthetic" if used_synthetic else "stage2_score"
             if score < config.SCORE_THRESHOLD:
@@ -350,6 +370,50 @@ async def harvest(db) -> int:
                 added += 1
     log.info("Added %d new vacancies%s", added, " (synthetic source)" if used_synthetic else "")
     return added
+
+
+async def harvest_all_sources(db, sources=None):
+    """
+    Harvest vacancies from all registered sources (or specific ones).
+
+    Parameters
+    ----------
+    db: Database
+        Database instance to persist vacancies
+    sources: list[str] | None
+        List of source keys to harvest, or None for all registered.
+        Available sources: hh, habr, ...
+    """
+    from modules.sources import get_source, list_sources
+
+    selected = sources if sources else list_sources()
+    if "all" in selected:
+        selected = list_sources()
+
+    total_added = 0
+    for key in selected:
+        try:
+            source = get_source(key)
+            queries = getattr(source, 'HH_QUERIES', None) or config.HH_QUERIES or ["DevOps","SRE"]
+            async with source:
+                for query in queries:
+                    try:
+                        vacancies = await source.search(query=query, page=0, per_page=50)
+                    except Exception as e:
+                        log.warning("Source %s query %r failed: %s", key, query, e)
+                        continue
+                    for vac in vacancies:
+                        if db.is_seen(vac.id):
+                            continue
+                        v = vac.to_db_dict()
+                        v["source"] = key
+                        if db.add_vacancy(v):
+                            total_added += 1
+        except Exception as e:
+            log.warning("Failed to harvest source %s: %s", key, e)
+
+    log.info("harvest_all_sources: added %d new vacancies across %d sources", total_added, len(selected))
+    return total_added
 
 
 # ── Offline / synthetic vacancy source (works without hh.ru API) ──────────
@@ -471,3 +535,36 @@ async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: 
     finally:
         await tg_client.disconnect()
     return out
+
+
+def _build_chat_prompt(question: str, vacancies: list[dict]) -> str:
+    """Build a chat prompt for the AI assistant with vacancy context."""
+    vids = json.dumps(vacancies[:10], ensure_ascii=False)[:3500]
+    return (
+        "Ты — карьерный ассистент-консультант. Пользователь задаёт вопрос о вакансиях.\n"
+        f"Вопрос: {question}\n"
+        f"Доступные вакансии (id, source, title, employer, url, description): {vids}\n"
+        "Ответь кратко (2–5 предложений), по делу, на русском. "
+        "Если подходят вакансии — укажи их id/ссылки. "
+        "Используй только данные из вакансий и резюме. Не выдумывай. "
+        "Не отвечай длиннее 150 слов."
+    )
+
+
+async def chat_answer(
+    client: httpx.AsyncClient,
+    question: str,
+    vacancies: list[dict] | None = None,
+) -> str:
+    """Answer a user's question about vacancies using the LLM with context.
+
+    Returns a plain-text answer (string), not JSON. Falls back to a safe default.
+    """
+    vacs = vacancies or []
+    prompt = _build_chat_prompt(question, vacs)
+    data = await _llm(client, prompt, stage=2)
+    answer = data.get("answer") or data.get("response") or data.get("text") or ""
+    if not answer:
+        # LLM may return non-JSON for chat; try to recover from raw fields
+        answer = "Не удалось подготовить ответ."
+    return answer

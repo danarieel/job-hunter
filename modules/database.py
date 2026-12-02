@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator, Optional, Union
+from typing import Iterator, Union
 
 PathLike = Union[str, Path]
 
@@ -43,6 +43,13 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS feedback (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    vacancy_id  TEXT NOT NULL,
+    comment     TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
 """
 
 VALID_STATUSES = {"new", "sent", "approved", "skipped"}
@@ -194,3 +201,61 @@ class Database:
                 "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                 (key, value),
             )
+
+    # ── feedback (user rejection reasons) ─────────────────────────────────
+    def add_feedback(self, vacancy_id: str, comment: str) -> None:
+        """Store user's manual rejection comment for model adaptation."""
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO feedback (vacancy_id, comment, created_at) VALUES (?, ?, ?)",
+                (vacancy_id, comment, now),
+            )
+
+    def get_recent_feedback(self, limit: int = 10) -> list[str]:
+        """Return recent user rejection comments for in-context learning."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT comment FROM feedback ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [row["comment"] for row in rows]
+
+    def reject_vacancy(self, vacancy_id: str, reason: str) -> bool:
+        """
+        Move a vacancy from active to rejected with a custom reason.
+        Returns True if moved, False if not found / already rejected.
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM vacancies WHERE id = ?", (vacancy_id,)
+            ).fetchone()
+            if not row:
+                return False
+            # Check if already in rejected
+            if conn.execute(
+                "SELECT 1 FROM rejected_vacancies WHERE id = ?", (vacancy_id,)
+            ).fetchone():
+                return False
+            now = _now()
+            conn.execute(
+                """INSERT INTO rejected_vacancies
+                   (id, source, title, employer, url, description,
+                    score, verdict, cover_letter, reason, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    row["id"],
+                    row["source"],
+                    row["title"],
+                    row["employer"],
+                    row["url"],
+                    row["description"],
+                    row["score"],
+                    row["verdict"],
+                    row["cover_letter"] or "",
+                    reason,
+                    now,
+                ),
+            )
+            conn.execute("DELETE FROM vacancies WHERE id = ?", (vacancy_id,))
+        return True

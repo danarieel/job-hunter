@@ -18,12 +18,28 @@ An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vaca
 
 ### How it works
 
-1. **Scraping** — `hunter.py` queries the hh.ru API across your search list (SRE, Infrastructure, L2, SysAdmin Linux, DevOps remote, etc.) with `experience=between1And3` and `schedule=remote`. If unavailable, it generates synthetic vacancies from the same query list.
+1. **Scraping** — `modules/sources/` pluggable sources fetch vacancies from job boards. The default source is hh.ru via the REST API; additional sources (e.g. Habr) can be registered via `BaseSource`. If a source is unavailable, it falls back to synthetic vacancies generated from the same query list.
 2. **Deduplication** — `database.py` stores vacancy IDs in SQLite, so no duplicate ever reaches you.
 3. **Two‑stage filtering** —
    * **Stage 1 (fast)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
    * **Stage 2 (deep)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) compares the vacancy against your full resume (`RESUME_TEXT` / `RESUME_URL`), assigns a score **1–10**, writes a pros/cons verdict, and generates a grounded cover letter → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
 4. **Telegram delivery** — `bot.py` (aiogram 3) posts a card with title, company, score, verdict, cover letter and inline buttons.
+
+### Pluggable sources (multi-source)
+
+The pipeline is not hard‑wired to one source. The framework lives in `modules/sources/`:
+
+- `BaseSource` — abstract source with `fetch_vacancies(query, page, per_page, **extra)`, integrated with `RateLimiter` (token bucket), retries (tenacity) and a `CircuitBreaker` (auto‑recovery).
+- Sources are registered with the `@register_source` decorator and resolved via `_SOURCE_REGISTRY` / `get_source(key)` / `list_sources()`.
+- `harvest_all_sources(db, sources)` iterates over selected sources and runs the full stage1 → stage2 → Telegram flow per source, with dedup and persistence.
+
+Run harvest on specific source(s) only:
+
+```bash
+python main.py --once --sources hh
+python main.py --once --sources habr
+python main.py --once --sources all
+```
 
 ### Quick start
 
@@ -79,18 +95,41 @@ job-hunter/
 ├── main.py                 # entry point + background harvest loop
 ├── config.py               # all settings (env, prompt paths)
 ├── bot.py                  # aiogram 3 bot
+├── pyproject.toml          # packaging + ruff config
+├── Makefile                # install / test / lint / check
 ├── requirements.txt
 ├── .env.example
 ├── docker-compose.yml      # bot service (OpenRouter) + optional ollama profile
+├── .github/workflows/ci.yml
 ├── modules/
 │   ├── database.py         # SQLite: dedup + statuses
-│   ├── hunter.py           # hh.ru fetch + OpenRouter filtering
-│   └── prompts/
-│       ├── stage1_9b.md
-│       └── stage2_9b.md
+│   ├── hunter.py           # source-agnostic harvest + OpenRouter filtering
+│   ├── sources/
+│   │   ├── __init__.py     # BaseSource, RateLimiter, CircuitBreaker, registry
+│   │   ├── hh.py           # hh.ru source adapter
+│   │   └── habr.py         # habr.com source adapter
+│   │   └── prompts/
+│   │       ├── stage1_9b.md
+│   │       └── stage2_9b.md
+│   └── verify.py            # self-verification suite
 └── tests/
     ├── test_database.py
-    └── test_hunter.py
+    ├── test_hunter.py
+    └── test_sources.py
+```
+
+### Docker (только Ollama)
+
+```bash
+docker compose up -d
+python main.py
+```
+
+### Лицензия
+
+MIT © danarieel
+
+---
 
 <a id="russian"></a>
 ## 🇷🇺 Русский
@@ -103,12 +142,28 @@ job-hunter/
 
 ### Как это работает
 
-1. **Сбор** — `hunter.py` опрашивает API hh.ru по вашему списку запросов (SRE, Infrastructure, L2, SysAdmin Linux, DevOps remote и т.д.) с `experience=between1And3` и `schedule=remote`. Если недоступен, генерирует синтетические вакансии.
+1. **Сбор** — источники из `modules/sources/` забирают вакансии. По умолчанию hh.ru через REST API; дополнительные источники (например, Habr) регистрируются через `BaseSource`. Если источник недоступен, используется **синтетический генератор** на основе списка запросов.
 2. **Дедупликация** — `database.py` хранит ID вакансий в SQLite, поэтому дубликаты не приходят повторно.
 3. **Двухэтапная фильтрация** —
    * **Этап 1 (быстрый)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) проверяет вакансию по жёсткому списку стоп‑слов и промпту релевантности → `{"relevant": true/false}`.
    * **Этап 2 (глубокий)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) сопоставляет вакансию с полным резюме из `RESUME_URL` (по умолчанию `https://danarieel.github.io`, используется как эталон), ставит оценку **1–10**, пишет вердикт (плюсы/минусы) и генерирует сопроводительное письмо → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
 4. **Telegram** — `bot.py` (aiogram 3) отправляет карточку с названием, компанией, оценкой, вердиктом и кнопками.
+
+### Плагин источников (мульти-источники)
+
+Архитектура не жёстко привязана к одному источнику. Фреймворк в `modules/sources/`:
+
+- `BaseSource` — абстрактный источник с `fetch_vacancies(query, page, per_page, **extra)`, интегрирован с `RateLimiter` (токен‑бакет), ретраями (tenacity) и `CircuitBreaker` (авто‑восстановление).
+- Источники регистрируются декоратором `@register_source`, доступны через `_SOURCE_REGISTRY` / `get_source(key)` / `list_sources()`.
+- `harvest_all_sources(db, sources)` перебирает выбранные источники и для каждого запускает полный цикл stage1 → stage2 → Telegram, с дедупликацией и сохранением.
+
+Запуск сбора только по нужным источникам:
+
+```bash
+python main.py --once --sources hh
+python main.py --once --sources habr
+python main.py --once --sources all
+```
 
 ### Быстрый старт
 
@@ -119,7 +174,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env   # укажите TELEGRAM_BOT_TOKEN и TELEGRAM_CHAT_ID
+cp .env.example .env   # укажите TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID и, при необходимости, TELEGRAM_PROXY
 python main.py
 ```
 
@@ -130,6 +185,15 @@ export OPENROUTER_API_KEY=...  # get free key at https://openrouter.ai
 ```
 
 Для локального Ollama: `USE_OPENROUTER=false` и `ollama pull qwen3.5:9b`.
+
+Если `api.telegram.org` недоступен из вашей сети, укажите `TELEGRAM_PROXY` (прокси для Telegram Bot API):
+
+```bash
+TELEGRAM_PROXY=http://user:pass@host:port
+# или socks5://host:port
+```
+
+Без `TELEGRAM_PROXY` бот будет пытаться подключиться напрямую и может ловить `Request timeout` (особенно в сетях с фильтрацией Telegram).
 
 ### Демо / тестирование без токена hh.ru
 
@@ -160,21 +224,30 @@ job-hunter/
 ├── main.py                 # точка входа + фоновый цикл сбора
 ├── config.py               # настройки (env, пути к промптам)
 ├── bot.py                  # бот на aiogram 3
+├── pyproject.toml          # упаковка + конфиг ruff
+├── Makefile                # install / test / lint / check
 ├── requirements.txt
 ├── .env.example
-├── docker-compose.yml      # бот (OpenRouter) + опциональный ollama
+├── docker-compose.yml      # бот (OpenRouter) + опционально ollama
+├── .github/workflows/ci.yml
 ├── modules/
 │   ├── database.py         # SQLite: дедуп + статусы
-│   ├── hunter.py           # сбор с hh.ru + фильтрация OpenRouter
-│   └── prompts/
-│       ├── stage1_9b.md
-│       └── stage2_9b.md
+│   ├── hunter.py           # сбор + фильтрация OpenRouter
+│   ├── sources/
+│   │   ├── __init__.py     # BaseSource, RateLimiter, CircuitBreaker, registry
+│   │   ├── hh.py           # адаптер hh.ru
+│   │   └── habr.py         # адаптер habr.com
+│   │   └── prompts/
+│   │       ├── stage1_9b.md
+│   │       └── stage2_9b.md
+│   └── verify.py           # self-verification suite
 └── tests/
     ├── test_database.py
-    └── test_hunter.py
+    ├── test_hunter.py
+    └── test_sources.py
 ```
 
-### Опционально: Telegram‑каналы
+### Опционально: Telegram-каналы
 
 По умолчанию собираются только вакансии с hh.ru. Чтобы также читать публичные каналы из `TG_CHANNELS`:
 
@@ -197,4 +270,3 @@ python main.py
 ### Лицензия
 
 MIT © danarieel
-```

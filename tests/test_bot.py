@@ -1,0 +1,90 @@
+"""Tests for the Telegram bot menu buttons and source filtering logic."""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from dotenv import load_dotenv
+
+load_dotenv(ROOT / ".env")
+
+import bot as tg_bot
+
+
+def test_main_menu_buttons() -> None:
+    """Main menu has correct buttons and callback data."""
+    kb = tg_bot._main_menu()
+    buttons = []
+    for row in kb.inline_keyboard:
+        for btn in row:
+            buttons.append((btn.text, btn.callback_data))
+
+    assert ("🔎 HH", "menu:source:hh") in buttons
+    assert ("💬 Telegram", "menu:source:telegram") in buttons
+    assert ("🔄 Все", "menu:source:all") in buttons
+
+    assert ("📋 Вакансии", "menu:vacancies") in buttons
+    assert ("📊 Статистика", "menu:stats") in buttons
+    assert ("❌ Отклонённые", "menu:rejected") in buttons
+    assert ("🤖 AI-чат", "menu:ai") in buttons
+    assert ("⚙️ Настройки", "menu:settings") in buttons
+    assert ("📖 Помощь и гайд", "menu:help") in buttons
+
+
+def test_source_modes_valid() -> None:
+    assert "all" in tg_bot.SOURCE_MODES
+    assert "hh" in tg_bot.SOURCE_MODES
+    assert "telegram" in tg_bot.SOURCE_MODES
+
+
+class _Row(dict):
+    pass
+
+
+def test_filter_by_source_all() -> None:
+    rows = [_Row({"source": "hh"}), _Row({"source": "telegram"}), _Row({"source": "hh"})]
+    assert len(tg_bot._filter_by_source(rows, "all")) == 3
+
+
+def test_filter_by_source_hh() -> None:
+    rows = [_Row({"source": "hh"}), _Row({"source": "telegram"}), _Row({"source": "hh"})]
+    result = tg_bot._filter_by_source(rows, "hh")
+    assert len(result) == 2
+    assert all(r["source"] == "hh" for r in result)
+
+
+def test_filter_by_source_telegram() -> None:
+    rows = [_Row({"source": "hh"}), _Row({"source": "telegram"}), _Row({"source": "hh"})]
+    result = tg_bot._filter_by_source(rows, "telegram")
+    assert len(result) == 1
+    assert all(r["source"] == "telegram" for r in result)
+
+
+def test_filter_by_source_synthetic() -> None:
+    rows = [_Row({"source": "hh"}), _Row({"source": "synthetic"}), _Row({"source": "hh"})]
+    result = tg_bot._filter_by_source(rows, "synthetic")
+    assert len(result) == 1
+    assert all(r["source"] == "synthetic" for r in result)
+
+
+def test_format_card_contains_source_and_score() -> None:
+    card = {
+        "id": "123",
+        "source": "hh",
+        "title": "Senior DevOps",
+        "employer": "Acme",
+        "score": 9,
+        "verdict": "Плюсы: стек",
+        "cover_letter": "letter text",
+        "url": "https://hh.ru/vacancy/123",
+    }
+    text = tg_bot._format_card(card)
+    assert "Senior DevOps" in text
+    assert "Acme" in text
+    assert "9/10" in text
+    assert "Плюсы: стек" in text
+    assert "letter text" in text
+    assert "https://hh.ru/vacancy/123" in text
+    assert "🔵 HH" in text

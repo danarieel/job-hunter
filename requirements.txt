@@ -1,7 +1,9 @@
 python-dotenv
 requests
 aiogram
+aiohttp-socks
 telethon
 httpx
 pytest
 pytest-asyncio
+tenacity

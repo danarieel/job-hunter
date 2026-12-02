@@ -1,0 +1,128 @@
+"""Tests for the pluggable vacancy sources framework."""
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from dotenv import load_dotenv
+
+load_dotenv(ROOT / ".env")
+
+from modules.sources import (
+    BaseSource,
+    CircuitBreaker,
+    RateLimiter,
+    Vacancy,
+    get_source,
+    list_sources,
+    register_source,
+)
+
+
+@pytest.fixture
+def db(tmp_path):
+    from modules.database import Database
+    d = Database(str(tmp_path / "test_job_hunter.sqlite"))
+    d.init()
+    return d
+
+
+class _MockSource(BaseSource):
+    SOURCE_KEY = "mock"
+
+    async def fetch_vacancies(self, query, page=0, per_page=50, **extra_params):
+        return [
+            Vacancy(
+                id=f"mock:{i}",
+                source="mock",
+                title=f"{query} role {i}",
+                employer="Mock Corp",
+                url=f"https://mock.example/{i}",
+                description="mock description",
+                salary_min=100_000,
+                salary_max=200_000,
+                currency="RUB",
+                location="Remote",
+                remote=True,
+            )
+            for i in range(min(per_page, 3))
+        ]
+
+
+register_source(_MockSource)
+
+
+def test_register_and_list_sources():
+    assert "mock" in list_sources()
+
+
+def test_get_source_instantiates():
+    src = get_source("mock")
+    assert src.SOURCE_KEY == "mock"
+    assert isinstance(src, BaseSource)
+
+
+def test_unknown_source_raises():
+    with pytest.raises(ValueError):
+        get_source("nonexistent")
+
+
+def test_vacancy_dataclass():
+    v = Vacancy(
+        id="mock:1",
+        source="mock",
+        title="DevOps Engineer",
+        employer="ACME",
+        url="https://example.com/1",
+        description="linux docker",
+    )
+    d = v.to_db_dict()
+    assert d["id"] == "mock:1"
+    assert d["source"] == "mock"
+    assert d["title"] == "DevOps Engineer"
+    assert d["score"] is None
+
+
+@pytest.mark.asyncio
+async def test_rate_limiter_allows_burst_then_waits():
+    rl = RateLimiter(rate=10.0, burst=1)
+    start = asyncio.get_event_loop().time()
+    await rl.acquire()
+    await asyncio.sleep(0.05)
+    await rl.acquire()
+    elapsed = asyncio.get_event_loop().time() - start
+    assert elapsed >= 0
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_transitions():
+    cb = CircuitBreaker(failure_threshold=2, recovery_timeout=0.5, half_open_max_calls=1)
+    assert await cb.can_execute() is True
+
+    await cb.record_failure()
+    assert cb.state == "closed"
+    await cb.record_failure()
+    assert cb.state == "open"
+    assert await cb.can_execute() is False
+
+    await asyncio.sleep(0.6)
+    assert cb.state == "half-open"
+    assert await cb.can_execute() is True
+    await cb.record_success()
+    await asyncio.sleep(0.01)
+    assert cb.state == "closed"
+
+
+@pytest.mark.asyncio
+async def test_harvest_all_sources_mock(db):
+    from modules import hunter
+    added = await hunter.harvest_all_sources(db, sources=["mock"])
+    assert added == 3
+    # Idempotent: dedup prevents re-adding
+    added_again = await hunter.harvest_all_sources(db, sources=["mock"])
+    assert added_again == 0

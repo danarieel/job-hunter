@@ -1,7 +1,7 @@
 """Tests for the SQLite storage layer."""
 import pytest
 
-from modules.database import Database, VALID_STATUSES
+from modules.database import VALID_STATUSES, Database
 
 
 @pytest.fixture

@@ -36,6 +36,9 @@ HH_MAX_PAGES = int(os.getenv("HH_MAX_PAGES", "3"))
 # ── Telegram ─────────────────────────────────────────────────────
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+# Optional proxy for Telegram Bot API traffic (e.g. http://user:pass@host:port
+# or socks5://host:port) when api.telegram.org is blocked/slow from your host.
+TELEGRAM_PROXY = os.getenv("TELEGRAM_PROXY", "")
 
 # ── Score / Filter ───────────────────────────────────────────────
 SCORE_THRESHOLD = int(os.getenv("SCORE_THRESHOLD", "7"))

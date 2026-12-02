@@ -41,3 +41,7 @@ job_hournal.sqlite-shm
 
 # OS
 Thumbs.db
+# Caches
+.pytest_cache/
+.ruff_cache/
+job_hunter.verify_ca.sqlite
