@@ -274,3 +274,21 @@ def get_source(key: str, **kwargs) -> BaseSource:
 def list_sources() -> list[str]:
     """List registered source keys."""
     return list(_SOURCE_REGISTRY.keys())
+
+
+def _auto_register_submodules() -> None:
+    """Automatically import submodules of this package that define BaseSource subclasses."""
+    import importlib
+    import pkgutil
+
+    import modules.sources as _pkg
+    for _m in pkgutil.iter_modules(_pkg.__path__):
+        if _m.name == "__init__":
+            continue
+        try:
+            importlib.import_module(f"modules.sources.{_m.name}")
+        except Exception as _e:
+            log.debug("Failed to auto-import source module %s: %s", _m.name, _e)
+
+
+_auto_register_submodules()
