@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 import sys
 from pathlib import Path
 from typing import Optional
@@ -35,11 +34,12 @@ pending_reject_comment: dict[int, str] = {}
 current_source_mode: str = "all"
 SOURCE_MODES = {"all": "Все", "hh": "HH", "telegram": "Telegram", "synthetic": "Синтетика"}
 
-
-def _filter_by_source(rows: list[sqlite3.Row], source: str) -> list[sqlite3.Row]:
+def _filter_by_source(rows: list, source: str) -> list[dict]:
+    # sqlite3.Row has no .get(); normalise to dicts so handlers can use mapping access.
+    converted = [r if isinstance(r, dict) else dict(r) for r in rows]
     if source == "all":
-        return rows
-    return [r for r in rows if r.get("source") == source]
+        return converted
+    return [r for r in converted if (r.get("source") or "") == source]
 
 
 def _esc(s: str) -> str:
@@ -193,6 +193,24 @@ def _format_card(v: dict) -> str:
     return "\n".join(lines)
 
 
+async def _generate_cover_letter(vacancy: dict) -> str:
+    """Generate a personalised cover letter for an approved vacancy via the LLM.
+
+    Runs the deep evaluation (stage 2) on demand, so the LLM is only spent for
+    vacancies the user actually approved — not for every harvested vacancy.
+    Returns the cover letter text (empty string on failure).
+    """
+    if not vacancy:
+        return ""
+    try:
+        async with httpx.AsyncClient() as client:
+            result = await hunter._stage2(client, vacancy, resume=hunter.config.RESUME_TEXT)
+        return (result or {}).get("cover_letter") or ""
+    except Exception as e:
+        log.warning("Cover letter generation failed: %s", e)
+        return ""
+
+
 def register_handlers(dispatcher: Dispatcher) -> None:
     """Register all message/callback handlers on the dispatcher."""
 
@@ -295,6 +313,16 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
         db.set_status(parts[1], "approved")
         await m.answer(f"Вакансия {parts[1]} → <b>approved</b>", parse_mode="HTML")
+        # Generate personalised cover letter on approval (deep eval on demand)
+        vac = db.get_vacancy_by_id(parts[1]) if hasattr(db, "get_vacancy_by_id") else None
+        if vac is not None:
+            letter = await _generate_cover_letter(dict(vac))
+            if letter:
+                db.set_cover_letter(parts[1], letter)
+                await m.answer(
+                    f"📝 <b>Сопроводительное письмо</b> (ID {parts[1]}):\n\n{letter}",
+                    parse_mode="HTML",
+                )
 
     @dispatcher.message(Command("skip"))
     async def cmd_skip(m: types.Message):
@@ -758,6 +786,24 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         except Exception:
             pass
         await q.answer("Одобрено")
+        # Deep evaluation (score/verdict/cover letter) is generated on approval
+        # so the LLM is not spent on vacancies the user is not interested in.
+        vac = db.get_vacancy_by_id(vid) if hasattr(db, "get_vacancy_by_id") else None
+        if vac is None:
+            rows = db.get_unnotified()
+            vac = next((r for r in rows if str(r["id"]) == vid), None)
+        if vac is None:
+            return
+        letter = await _generate_cover_letter(dict(vac))
+        if letter:
+            db.set_cover_letter(vid, letter)
+            try:
+                await q.message.answer(
+                    f"📝 <b>Сопроводительное письмо</b> (ID {vid}):\n\n{letter}",
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                log.warning("Failed to deliver cover letter %s: %s", vid, e)
 
     @dispatcher.callback_query(F.data.startswith("skip:"))
     async def on_skip(q: types.CallbackQuery):

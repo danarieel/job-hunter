@@ -10,6 +10,10 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
 
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
 import bot as tg_bot
 
 
@@ -68,6 +72,20 @@ def test_filter_by_source_synthetic() -> None:
     assert len(result) == 1
     assert all(r["source"] == "synthetic" for r in result)
 
+def test_filter_by_source_sqlite_row_objects() -> None:
+    """sqlite3.Row lacks .get(); filtering must normalise rows to dicts."""
+    import sqlite3
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE t (source TEXT)")
+    conn.execute("INSERT INTO t (source) VALUES ('hh')")
+    rows = conn.execute("SELECT source FROM t").fetchall()
+    assert not isinstance(rows[0], dict)
+    result = tg_bot._filter_by_source(rows, "hh")
+    assert len(result) == 1
+    assert result[0]["source"] == "hh"
+
 
 def test_format_card_contains_source_and_score() -> None:
     card = {
@@ -88,3 +106,24 @@ def test_format_card_contains_source_and_score() -> None:
     assert "letter text" in text
     assert "https://hh.ru/vacancy/123" in text
     assert "🔵 HH" in text
+
+@pytest.mark.asyncio
+async def test_generate_cover_letter_returns_llm_result() -> None:
+    """_generate_cover_letter delegates to stage2 and returns the cover letter."""
+    with patch("modules.hunter._stage2", new=AsyncMock(return_value={
+        "score": 8,
+        "verdict": "ok",
+        "cover_letter": "Ласкаво, что-то по рынку...",
+    })):
+        letter = await tg_bot._generate_cover_letter({
+            "title": "DevOps",
+            "description": "Linux",
+            "employer": "Test",
+        })
+    assert letter == "Ласкаво, что-то по рынку..."
+
+
+@pytest.mark.asyncio
+async def test_generate_cover_letter_empty_when_no_vacancy() -> None:
+    """_generate_cover_letter returns empty string for empty vacancy."""
+    assert await tg_bot._generate_cover_letter({}) == ""
