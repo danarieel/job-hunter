@@ -155,26 +155,11 @@ async def main() -> None:
     dp = Dispatcher()
     tg_bot.setup(bot, dp, db)
 
-    # Start polling in background so bot session is active for send_pending_cards
-    async def _poll():
-        while True:
-            try:
-                await asyncio.wait_for(
-                    dp.start_polling(bot, drop_pending_updates=True),
-                    timeout=30,
-                )
-            except asyncio.TimeoutError:
-                log.error("Polling timed out waiting for Telegram response; reconnecting")
-                await asyncio.sleep(5)
-                continue
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                log.exception("Telegram polling crashed: %s", e)
-                log.info("Reconnecting in 5 seconds...")
-                await asyncio.sleep(5)
-
-    poll_task = asyncio.create_task(_poll())
+    # Start polling in background so bot session is active for send_pending_cards.
+    # aiogram's start_polling loops internally (including reconnect on transient
+    # errors), so we must NOT wrap it in wait_for — cancelling the task would tear
+    # down the polling loop.
+    poll_task = asyncio.create_task(dp.start_polling(bot, drop_pending_updates=True))
     await asyncio.sleep(3)  # give session time to initialize
 
     # Run immediate harvest on start (visible right away)
