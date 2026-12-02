@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from modules.sources import BaseSource, RateLimitError, Vacancy, register_source
 
@@ -13,7 +14,9 @@ class HabrSource(BaseSource):
     """habr.com vacancies via public API."""
 
     SOURCE_KEY = "habr"
-    BASE_URL = "https://api.hh.ru"
+    # habr.com careers API (env-overridable; default was previously a copy-paste
+    # of the hh.ru API host, which is why the source kept failing)
+    BASE_URL = os.getenv("HABR_API", "https://api.habr.ru")
     DEFAULT_HEADERS = {
         "User-Agent": "JobHunter/1.0 (job-hunter-bot)",
     }

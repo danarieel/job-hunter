@@ -90,3 +90,37 @@ async def test_harvest_uses_synthetic_when_hh_empty(db):
          patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="resume")):
         added = await hunter.harvest(db)
         assert added >= 1  # should have added synthetic vacancies
+
+def test_detect_vacancy_language_cyrillic() -> None:
+    """Cyrillic vacancy text -> 'ru' (cover letter must be written in Russian)."""
+    assert hunter._detect_vacancy_language({"title": "DevOps", "description": "Linux, Docker"}) == "en"
+    assert hunter._detect_vacancy_language({
+        "title": "Инженер DevOps",
+        "description": "Ищем Linux, Docker, PostgreSQL специалиста",
+    }) == "ru"
+
+
+@pytest.mark.asyncio
+async def test_stage2_prompt_mentions_language_and_traps() -> None:
+    """Stage2 prompt must instruct letter language (vacancy language) and trap handling."""
+    client = AsyncMock()
+    mock_llm = AsyncMock(return_value={"score": 7, "verdict": "ok", "cover_letter": "letter"})
+    with patch("modules.hunter._llm", new=mock_llm):
+        await hunter._stage2(client, {
+            "title": "DevOps",
+            "description": "Linux",
+            "employer": "Test",
+        }, "resume text")
+        prompt = mock_llm.call_args[0][1]
+        assert "ЯЗЫК" in prompt
+        assert "ЛОВУШКИ" in prompt
+
+    mock_llm_en = AsyncMock(return_value={"score": 7, "verdict": "ok", "cover_letter": "letter"})
+    with patch("modules.hunter._llm", new=mock_llm_en):
+        await hunter._stage2(client, {
+            "title": "SRE",
+            "description": "Kubernetes",
+            "employer": "Test",
+        }, "resume text")
+        prompt_en = mock_llm_en.call_args[0][1]
+        assert "английском" in prompt_en

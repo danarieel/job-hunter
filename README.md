@@ -12,7 +12,7 @@
 <a id="english"></a>
 ## 🇬🇧 English
 
-An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru, filters them with a two‑stage LLM pipeline (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — free cloud model, no local Ollama needed), and sends finalists to Telegram with a ready‑to‑send cover letter. You only tap **✅ Approve** or **⏭️ Skip**.
+An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru and other sources (Habr, Telegram channels), filters them with a two‑stage LLM pipeline (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — free cloud model, no local Ollama needed), and sends finalist cards to Telegram. The cover letter is generated **only after you tap “✅ Approve”** (deep evaluation in the vacancy's own language, with full context and trap-phrase handling), so the LLM is not spent on uninteresting vacancies. If no HH token, it uses **synthetic vacancies** generated from your queries (SRE, Infrastructure, Linux SysAdmin...).
 
 > **No hh.ru token? No problem.** If the hh.ru token is missing or the API is blocked (DDoS‑Guard), the pipeline automatically switches to a built‑in **synthetic vacancy generator** (derived from `HH_QUERIES`) so the stage1 → stage2 → Telegram flow keeps working end‑to‑end for testing/demo.
 
@@ -22,8 +22,8 @@ An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vaca
 2. **Deduplication** — `database.py` stores vacancy IDs in SQLite, so no duplicate ever reaches you.
 3. **Two‑stage filtering** —
    * **Stage 1 (fast)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
-   * **Stage 2 (deep)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) compares the vacancy against your full resume (`RESUME_TEXT` / `RESUME_URL`), assigns a score **1–10**, writes a pros/cons verdict, and generates a grounded cover letter → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
-4. **Telegram delivery** — `bot.py` (aiogram 3) posts a card with title, company, score, verdict, cover letter and inline buttons.
+   * **Stage 2 (deep)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) compares the vacancy against your full resume (`RESUME_TEXT` / `RESUME_URL`), assigns a score **1–10**, and writes a pros/cons verdict. The grounded cover letter (in the vacancy's own language, with full context and trap-phrase handling) is generated separately — after you tap **✅ Approve**
+4. **Telegram delivery** — `bot.py` (aiogram 3) posts a card with title, company, score, verdict and inline buttons; after **✅ Approve** it sends the generated cover letter to your chat.
 
 ### Pluggable sources (multi-source)
 
@@ -85,7 +85,7 @@ python main.py --once      # single harvest cycle (real or synthetic)
 | `/status` | List current `new` / `sent` vacancies |
 | `/rejected` | Recently rejected vacancies with reasons |
 | `/stats` | Database stats (new/sent/approved/skipped/rejected) |
-| `/approve <id>` | Mark as approved |
+| `/approve <id>` | Mark as approved + generate personalised cover letter |
 | `/skip <id>` | Mark as skipped |
 
 ### Project layout
@@ -134,9 +134,11 @@ MIT © danarieel
 <a id="russian"></a>
 ## 🇷🇺 Русский
 
-Автоматизированный пайплайн поиска работы для IT/инфраструктуры. Забирает вакансии с hh.ru, фильтрует их двухэтапной LLM‑обработкой (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — бесплатная облачная модель, локального Ollama не требуется) и присылает в Telegram только финалистов с готовым сопроводительным письмом. Если нет токена HH, бот использует **синтетические вакансии**, генерируемые из ваших запросов (SRE, Infrastructure, Linux SysAdmin...).
+Автоматизированный пайплайн поиска работы для IT/инфраструктуры. Забирает вакансии с hh.ru и других источников (Habr, Telegram-каналы), фильтрует их двухэтапной LLM‑обработкой (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — бесплатная облачная модель, локального Ollama не требуется) и присылает в Telegram карточки финалистов. Сопроводительное письмо генерируется **только после нажатия «✅ Одобрить»** (deep-оценка с учётом языка вакансии и контекста письма), чтобы не тратить LLM-слои на нерелевантные вакансии. Если нет токена HH, бот использует **синтетические вакансии**, генерируемые из ваших запросов (SRE, Infrastructure, Linux SysAdmin...).
 
 Вам остаётся нажать **✅ Одобрить** или **⏭️ Скип**.
+
+После нажатия **✅ Одобрить** бот запускает deep-оценку (stage 2) именно для этой вакансии: подставляет её в контекст (полное описание, стек, ссылку), пишет сопроводительное письмо на языке самой вакансии и отправляет его вам в чат. После **⏭️ Скип** — ничего не генерируется.
 
 > **No hh.ru token?** Без токена HH бот работает без ошибок. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
 
@@ -146,7 +148,7 @@ MIT © danarieel
 2. **Дедупликация** — `database.py` хранит ID вакансий в SQLite, поэтому дубликаты не приходят повторно.
 3. **Двухэтапная фильтрация** —
    * **Этап 1 (быстрый)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) проверяет вакансию по жёсткому списку стоп‑слов и промпту релевантности → `{"relevant": true/false}`.
-   * **Этап 2 (глубокий)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) сопоставляет вакансию с полным резюме из `RESUME_URL` (по умолчанию `https://danarieel.github.io`, используется как эталон), ставит оценку **1–10**, пишет вердикт (плюсы/минусы) и генерирует сопроводительное письмо → `{"score": 7, "verdict": "...", "cover_letter": "..."}`.
+   * **Этап 2 (глубокий)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) сопоставляет вакансию с полным резюме из `RESUME_URL` (по умолчанию `https://danarieel.github.io`, используется как эталон), ставит оценку **1–10** и пишет вердикт (плюсы/минусы). Сопроводительное письмо (на языке вакансии, с учётом контекста и без «ловушек» работодателя) генерируется отдельно — после нажатия **✅ Одобрить**.
 4. **Telegram** — `bot.py` (aiogram 3) отправляет карточку с названием, компанией, оценкой, вердиктом и кнопками.
 
 ### Плагин источников (мульти-источники)
@@ -214,7 +216,7 @@ python main.py --once      # один цикл сбора (реальный ил
 | `/status` | Список текущих `new` / `sent` вакансий |
 | `/rejected` | Недавно отклонённые вакансии с причинами |
 | `/stats` | Статистика базы (new/sent/approved/skipped/rejected) |
-| `/approve <id>` | Пометить как одобренную |
+| `/approve <id>` | Пометить как одобренную и сгенерировать сопроводительное письмо |
 | `/skip <id>` | Пометить как пропущенную |
 
 ### Структура проекта

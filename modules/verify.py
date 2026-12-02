@@ -607,7 +607,9 @@ async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
         for v in unnotified:
             assert v["score"] == 8
             assert v["verdict"] == "E2E test verdict"
-            assert v["cover_letter"] == "E2E test cover letter"
+            # Cover letter is NOT generated during harvest anymore — it is
+            # generated on demand after the user approves the vacancy.
+            assert v["cover_letter"] == ""
             assert v["status"] == "new"
 
         first_id = unnotified[0]["id"]

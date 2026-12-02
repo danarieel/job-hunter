@@ -2,6 +2,7 @@
 import asyncio
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -121,8 +122,33 @@ async def test_circuit_breaker_transitions():
 @pytest.mark.asyncio
 async def test_harvest_all_sources_mock(db):
     from modules import hunter
-    added = await hunter.harvest_all_sources(db, sources=["mock"])
-    assert added == 3
-    # Idempotent: dedup prevents re-adding
-    added_again = await hunter.harvest_all_sources(db, sources=["mock"])
-    assert added_again == 0
+    with patch("modules.hunter._stage1", new=AsyncMock(return_value=True)), \
+         patch("modules.hunter._stage2", new=AsyncMock(return_value={
+             "score": 8,
+             "verdict": "ok",
+             "cover_letter": "letter",
+         })), \
+         patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="resume")):
+        added = await hunter.harvest_all_sources(db, sources=["mock"])
+        assert added == 3
+        # Idempotent: dedup prevents re-adding
+        added_again = await hunter.harvest_all_sources(db, sources=["mock"])
+        assert added_again == 0
+
+
+def test_telegram_source_registered() -> None:
+    """Telegram source must be part of the pluggable source registry."""
+    from modules.sources import get_source
+    assert "telegram" in list_sources()
+    src = get_source("telegram")
+    assert src.SOURCE_KEY == "telegram"
+    assert isinstance(src, BaseSource)
+
+
+@pytest.mark.asyncio
+async def test_telegram_source_without_credentials_returns_empty() -> None:
+    """Telegram source must fail gracefully (no creds) and return no vacancies."""
+    from modules.sources import get_source
+    src = get_source("telegram")
+    vacancies = await src.fetch_vacancies(query="some_channel", page=0, per_page=10)
+    assert vacancies == []

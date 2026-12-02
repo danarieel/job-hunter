@@ -171,6 +171,22 @@ class Database:
                 "SELECT * FROM vacancies WHERE status = 'new' ORDER BY score DESC"
             ).fetchall()
 
+    def get_vacancy_by_id(self, vacancy_id: str):
+        """Fetch a single vacancy row by id (used for on-demand cover letter generation)."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT * FROM vacancies WHERE id = ?", (vacancy_id,)
+            ).fetchone()
+
+    def set_cover_letter(self, vacancy_id: str, cover_letter: str) -> bool:
+        """Update the generated cover letter for a vacancy. Returns True if updated."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE vacancies SET cover_letter = ?, updated_at = ? WHERE id = ?",
+                (cover_letter or "", _now(), vacancy_id),
+            )
+            return cur.rowcount > 0
+
     def set_status(self, vacancy_id: str, status: str) -> None:
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")

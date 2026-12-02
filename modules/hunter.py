@@ -25,9 +25,10 @@ except Exception:
 
 import config
 from modules import security
-from modules import sources as _sources  # noqa: F401  (registers hh, habr, etc.)
+from modules import sources as _sources  # noqa: F401  (registers hh, habr, telegram, etc.)
 from modules.sources import habr as _habr_source  # noqa: F401
 from modules.sources import hh as _hh_source  # noqa: F401
+from modules.sources import telegram as _telegram_source  # noqa: F401
 
 log = logging.getLogger(__name__)
 
@@ -286,19 +287,60 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
     return bool(data.get("relevant"))
 
 
+def _detect_vacancy_language(vacancy: dict) -> str:
+    """Detect the language of the vacancy text: Cyrillic -> 'ru', otherwise 'en'."""
+    text = " ".join(
+        str(v or "") for v in (vacancy.get("title"), vacancy.get("description"))
+    ).lower()
+    if not text.strip():
+        return "ru"
+    cyrillic = sum(1 for ch in text if ("а" <= ch <= "я") or ch == "ё")
+    latin = sum(1 for ch in text if ch.isalpha() and ch.isascii())
+    if cyrillic > 0:
+        return "ru"
+    return "en" if latin > 0 else "ru"
+
+
 async def _stage2(
     client: httpx.AsyncClient,
     vacancy: dict,
     resume: str | None = None,
     feedback: list[str] | None = None,
 ) -> dict:
-    """Deep evaluation: score + verdict + cover letter. Injects user feedback as in-context learning."""
-    prompt = _build_prompt(2, {
+    """Deep evaluation: score + verdict + cover letter. Injects user feedback as in-context learning.
+
+    The cover letter is always written in the language of the vacancy itself
+    (detected from title/description). The prompt receives the maximum context
+    available (title, employer, full description, url, salary/stack metadata)
+    plus instructions to ignore employer "trap" phrases that reveal whether the
+    candidate already read the posting.
+    """
+    vacancy_lang = _detect_vacancy_language(vacancy)
+    payload = {
         "resume": resume if resume is not None else config.RESUME_TEXT,
-        "title": vacancy["title"],
-        "employer": vacancy["employer"],
-        "description": vacancy["description"],
-    })
+        "title": vacancy.get("title") or "",
+        "employer": vacancy.get("employer") or "",
+        "description": vacancy.get("description") or "",
+        "url": vacancy.get("url") or "",
+        "language": vacancy_lang,
+    }
+    for key in ("salary_min", "salary_max", "currency", "location", "remote", "experience", "skills"):
+        if key in vacancy and vacancy.get(key) is not None:
+            payload[key] = vacancy[key]
+    prompt = _build_prompt(2, payload)
+
+    lang_word = "русском" if vacancy_lang == "ru" else "английском"
+    prompt += (
+        f"\n\nЯЗЫК ОБЪЕКТА: сопроводительное письмо (и вердикт) должно быть полностью "
+        f"написано на языке вакансии (это {lang_word} языке, определено по входным данным выше)."
+    )
+    prompt += (
+        "\n\nЛОВУШКИ В ТЕКСТЕ ВАКАНСИИ: в объявлениях работодатели могут использовать "
+        "специфические формулировки или фразы, которые могут указывать на то, что кандидат "
+        "(или его резюме/портфолио) уже известны работодателю. Оценивай релевантность "
+        "обычным образом: такие формулировки не должны влиять на решение о релевантности, "
+        "если только они сами по себе не свидетельствуют о реальном соответствии."
+    )
     if feedback:
         fb_lines = "\n".join(f"- {c}" for c in feedback)
         prompt += (
@@ -366,6 +408,9 @@ async def harvest(db, source: str = "all") -> int:
                 db.add_rejected(v, reason=reason)
                 continue
             v.update(enriched)
+            # Cover letter is generated only after the user approves the vacancy,
+            # so the LLM is not spent on vacancies the user is not interested in.
+            v["cover_letter"] = ""
             if db.add_vacancy(v):
                 added += 1
     log.info("Added %d new vacancies%s", added, " (synthetic source)" if used_synthetic else "")
@@ -382,7 +427,11 @@ async def harvest_all_sources(db, sources=None):
         Database instance to persist vacancies
     sources: list[str] | None
         List of source keys to harvest, or None for all registered.
-        Available sources: hh, habr, ...
+        Available sources: hh, habr, telegram, ...
+
+    Every harvested vacancy goes through the standard two-stage LLM pipeline
+    (stage1 relevance -> stage2 deep score/verdict) before being persisted;
+    low-scoring vacancies are moved to the rejected table for audit.
     """
     from modules.sources import get_source, list_sources
 
@@ -391,26 +440,46 @@ async def harvest_all_sources(db, sources=None):
         selected = list_sources()
 
     total_added = 0
-    for key in selected:
-        try:
-            source = get_source(key)
-            queries = getattr(source, 'HH_QUERIES', None) or config.HH_QUERIES or ["DevOps","SRE"]
-            async with source:
-                for query in queries:
-                    try:
-                        vacancies = await source.search(query=query, page=0, per_page=50)
-                    except Exception as e:
-                        log.warning("Source %s query %r failed: %s", key, query, e)
-                        continue
-                    for vac in vacancies:
-                        if db.is_seen(vac.id):
+    async with httpx.AsyncClient() as client:
+        resume_text = await _fetch_resume_text(config.RESUME_URL)
+        feedback = db.get_recent_feedback(limit=5) if db is not None else None
+        for key in selected:
+            try:
+                source = get_source(key)
+                if key == "telegram":
+                    # Telegram sources operate on channel names, not search queries
+                    queries = list(getattr(source, "channels", None) or config.TG_CHANNELS or ["devops_jobs"])
+                else:
+                    queries = getattr(source, "HH_QUERIES", None) or config.HH_QUERIES or ["DevOps", "SRE"]
+                async with source:
+                    for query in queries:
+                        try:
+                            vacancies = await source.search(query=query, page=0, per_page=50)
+                        except Exception as e:
+                            log.warning("Source %s query %r failed: %s", key, query, e)
                             continue
-                        v = vac.to_db_dict()
-                        v["source"] = key
-                        if db.add_vacancy(v):
-                            total_added += 1
-        except Exception as e:
-            log.warning("Failed to harvest source %s: %s", key, e)
+                        for vac in vacancies:
+                            if db.is_seen(vac.id):
+                                continue
+                            v = vac.to_db_dict()
+                            v["source"] = key
+                            if not await _stage1(client, v):
+                                db.add_rejected(v, reason="stage1")
+                                continue
+                            enriched = await _stage2(client, v, resume_text, feedback=feedback)
+                            score = int(enriched.get("score") or 0)
+                            if score < config.SCORE_THRESHOLD:
+                                enriched["score"] = score
+                                db.add_rejected(v, reason="stage2_score")
+                                continue
+                            v.update(enriched)
+                            # Cover letter is generated only after the user approves
+                            # the vacancy, so the LLM is not spent on uninteresting ones.
+                            v["cover_letter"] = ""
+                            if db.add_vacancy(v):
+                                total_added += 1
+            except Exception as e:
+                log.warning("Failed to harvest source %s: %s", key, e)
 
     log.info("harvest_all_sources: added %d new vacancies across %d sources", total_added, len(selected))
     return total_added
