@@ -376,12 +376,14 @@ async def harvest(db, source: str = "all") -> int:
         raw = raw[: config.MAX_VACANCIES_PER_CYCLE]
         used_synthetic = False
         if not raw:
-            # No HH token or API blocked → generate synthetic demo vacancies
-            seed = int(time.time())  # unique per run
-            raw = generate_synthetic_vacancies(per_query=1, seed=seed)
-            used_synthetic = True
-            log.info("hh.ru empty/unavailable → generated %d synthetic vacancies (seed=%d)",
-                     len(raw), seed)
+            # No HH token or API blocked → do NOT generate synthetic/demo vacancies
+            # (disabled per user request to avoid spam)
+            log.warning(
+                "hh.ru returned no vacancies (no token / 403) and synthetic fallback "
+                "is disabled; skipping this harvest cycle"
+            )
+            # Still try telegram sources below
+            raw = []
         else:
             log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)",
                      len(raw), config.MAX_VACANCIES_PER_CYCLE)

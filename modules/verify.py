@@ -577,10 +577,36 @@ async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
         db = Database(str(db_path))
         db.init()
 
-        synthetic = hunter.generate_synthetic_vacancies(per_query=1, seed=999)
-        assert len(synthetic) >= 3
+        # Mock HH to return fake vacancies (since synthetic fallback is disabled)
+        fake_vacancies = [
+            {
+                "id": "hh_1",
+                "source": "hh",
+                "title": "DevOps Engineer",
+                "employer": "TestCorp",
+                "url": "https://hh.ru/1",
+                "description": "Linux, Docker, CI/CD",
+            },
+            {
+                "id": "hh_2",
+                "source": "hh",
+                "title": "SRE",
+                "employer": "TestCorp",
+                "url": "https://hh.ru/2",
+                "description": "Kubernetes, Monitoring, Python",
+            },
+            {
+                "id": "hh_3",
+                "source": "hh",
+                "title": "Platform Engineer",
+                "employer": "TestCorp",
+                "url": "https://hh.ru/3",
+                "description": "AWS, Terraform, Go",
+            },
+        ]
 
-        stage1_calls = [True, False, True, False, True, False]
+        # All 3 should pass stage1
+        stage1_calls = [True, True, True]
         stage1_iter = iter(stage1_calls)
 
         async def mock_stage1(client, vac):
@@ -592,7 +618,7 @@ async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
             "cover_letter": "E2E test cover letter"
         }
 
-        with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=[])), \
+        with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=fake_vacancies)), \
              patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])), \
              patch("modules.hunter._stage1", new=AsyncMock(side_effect=mock_stage1)), \
              patch("modules.hunter._stage2", new=AsyncMock(return_value=stage2_return)), \

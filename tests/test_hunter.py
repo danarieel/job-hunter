@@ -78,9 +78,10 @@ async def test_stage2_returns_parsed():
 
 
 @pytest.mark.asyncio
-async def test_harvest_uses_synthetic_when_hh_empty(db):
-    """When fetch_hh returns empty, harvest falls back to synthetic."""
+async def test_harvest_returns_zero_when_hh_empty(db):
+    """When fetch_hh returns empty and synthetic fallback is disabled, harvest returns 0."""
     with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=[])), \
+         patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])), \
          patch("modules.hunter._stage1", new=AsyncMock(return_value=True)), \
          patch("modules.hunter._stage2", new=AsyncMock(return_value={
              "score": 8,
@@ -89,7 +90,7 @@ async def test_harvest_uses_synthetic_when_hh_empty(db):
          })), \
          patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="resume")):
         added = await hunter.harvest(db)
-        assert added >= 1  # should have added synthetic vacancies
+        assert added == 0  # synthetic fallback disabled
 
 def test_detect_vacancy_language_cyrillic() -> None:
     """Cyrillic vacancy text -> 'ru' (cover letter must be written in Russian)."""
