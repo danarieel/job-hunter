@@ -14,10 +14,12 @@ dependencies = [
     "httpx",
     "python-dotenv",
     "telethon",
+    "tenacity>=8.2",
+    "aiohttp-socks>=0.9",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
 
 [tool.setuptools.packages.find]
 where = ["."]
