@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from html import escape as html_escape
 import sys
 from pathlib import Path
 from typing import Optional
@@ -43,7 +44,7 @@ def _filter_by_source(rows: list, source: str) -> list[dict]:
 
 
 def _esc(s: str) -> str:
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return html_escape(str(s or ""), quote=True)
 
 
 def _short(s: str, n: int = 160) -> str:
@@ -169,6 +170,7 @@ def _format_card(v: dict) -> str:
     verdict = _esc2(v.get("verdict", "—"))
     cover_letter = _esc2(v.get("cover_letter", "—"))
     link_label = _esc2(link_label)
+    url = _esc(url)
 
     if score >= 9:
         score_emoji = "🟢"
@@ -320,7 +322,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             if letter:
                 db.set_cover_letter(parts[1], letter)
                 await m.answer(
-                    f"📝 <b>Сопроводительное письмо</b> (ID {parts[1]}):\n\n{letter}",
+                    f"📝 <b>Сопроводительное письмо</b> (ID {_esc(parts[1])}):\n\n{_esc(letter)}",
                     parse_mode="HTML",
                 )
 
@@ -799,7 +801,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             db.set_cover_letter(vid, letter)
             try:
                 await q.message.answer(
-                    f"📝 <b>Сопроводительное письмо</b> (ID {vid}):\n\n{letter}",
+                    f"📝 <b>Сопроводительное письмо</b> (ID {_esc(vid)}):\n\n{_esc(letter)}",
                     parse_mode="HTML",
                 )
             except Exception as e:
@@ -888,7 +890,7 @@ async def _ai_chat(m: types.Message) -> None:
         rows = _filter_by_source(rows, current_source_mode)
         rows = rows[:10]
         answer = await hunter.chat_answer(client, question, [dict(r) for r in rows])
-    await m.answer(f"💬 {answer}", parse_mode="HTML")
+    await m.answer(f"💬 {_esc(answer)}", parse_mode="HTML")
 
 
 async def send_pending_cards() -> int:
@@ -925,7 +927,7 @@ async def _manual_harvest(chat_id: int) -> None:
         try:
             await bot_instance.send_message(
                 chat_id=chat_id,
-                text=f"❌ Ошибка сбора: {e}",
+                text=f"❌ Ошибка сбора: {_esc(str(e))}",
                 parse_mode="HTML",
             )
             return
