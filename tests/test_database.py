@@ -111,3 +111,26 @@ def test_is_seen_includes_rejected_vacancies(db):
     }
     assert db.add_rejected(vacancy, reason="stage1") is True
     assert db.is_seen("rejected-is-seen") is True
+
+def test_concurrent_duplicate_inserts_are_safe(db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    vacancy = {
+        "id": "concurrent-duplicate",
+        "source": "hh",
+        "title": "DevOps Engineer",
+        "employer": "Acme",
+        "url": "https://hh.ru/vacancy/4",
+    }
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: db.add_vacancy(vacancy), range(16)))
+    assert results.count(True) == 1
+    assert results.count(False) == 15
+    assert len(db.get_unnotified()) == 1
+
+
+def test_database_creates_missing_parent_directory(tmp_path):
+    path = tmp_path / "nested" / "data" / "jobs.sqlite"
+    database = Database(str(path))
+    database.init()
+    assert path.exists()
