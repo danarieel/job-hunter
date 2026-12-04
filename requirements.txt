@@ -1,9 +1,6 @@
-python-dotenv
-requests
-aiogram
-aiohttp-socks
-telethon
-httpx
-pytest
-pytest-asyncio
-tenacity
+aiogram>=3.7,<4
+httpx>=0.27,<1
+python-dotenv>=1,<2
+telethon>=1.34,<2
+tenacity>=8.2,<10
+aiohttp-socks>=0.9,<1
