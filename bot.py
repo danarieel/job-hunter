@@ -426,7 +426,11 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         for r in rows:
             score = r["score"] if r["score"] is not None else "—"
             reason = r["reason"] or "?"
-            text += f"- ID {_esc(str(r['id']))} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(reason)}\n"
+            text += (
+                f"- ID {_esc(str(r['id']))} | {_esc(r['title'])} | "
+                f"{_esc(r['employer'])} | score={score} | "
+                f"reason={_esc(reason)}\n"
+            )
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.callback_query(F.data.startswith("menu:"))
@@ -598,7 +602,11 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 text = "Последние 20 отклонённых:\n"
                 for r in rows:
                     score = r["score"] if r["score"] is not None else "—"
-                    text += f"- ID {_esc(str(r['id']))} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(r['reason'])}\n"
+                    text += (
+                        f"- ID {_esc(str(r['id']))} | {_esc(r['title'])} | "
+                        f"{_esc(r['employer'])} | score={score} | "
+                        f"reason={_esc(r['reason'])}\n"
+                    )
                 await q.message.edit_text(text, reply_markup=_main_menu())
             await q.answer()
             return
