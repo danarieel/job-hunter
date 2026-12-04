@@ -146,7 +146,7 @@ async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
     Returns parsed JSON dict. Falls back to {} on failure."""
     if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
         return await _openrouter(client, prompt, stage)
-    return await _ollama(client, prompt)
+    return await _ollama(client, prompt, stage=stage)
 
 
 async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
@@ -182,14 +182,15 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
             await asyncio.sleep(2)
 
 
-async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
-    """Single call to /api/generate with format=json. Returns parsed JSON dict."""
+async def _ollama(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
+    """Call the configured local model for the requested pipeline stage."""
+    model = config.MODEL_STAGE1 if stage == 1 else config.MODEL_STAGE2
     for attempt in range(2):
         try:
             resp = await client.post(
                 config.OLLAMA_URL,
                 json={
-                    "model": config.MODEL_STAGE1,
+                    "model": model,
                     "prompt": security.scrub_payload(prompt),
                     "format": "json",
                     "stream": False,
