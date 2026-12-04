@@ -12,13 +12,13 @@
 <a id="english"></a>
 ## 🇬🇧 English
 
-An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru and other sources (Habr, Telegram channels), filters them with a two‑stage LLM pipeline (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — free cloud model, no local Ollama needed), and sends finalist cards to Telegram. The cover letter is generated **only after you tap “✅ Approve”** (deep evaluation in the vacancy's own language, with full context and trap-phrase handling), so the LLM is not spent on uninteresting vacancies. If no HH token, it uses **synthetic vacancies** generated from your queries (SRE, Infrastructure, Linux SysAdmin...).
+An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru and other sources (Habr, Telegram channels), filters them with a two‑stage LLM pipeline (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — free cloud model, no local Ollama needed), and sends finalist cards to Telegram. The cover letter is generated **only after you tap “✅ Approve”** (deep evaluation in the vacancy's own language, with full context and trap-phrase handling), so the LLM is not spent on uninteresting vacancies. If the HH API is unavailable, the cycle is skipped rather than polluting your real queue with fabricated vacancies. Synthetic cards are available only in explicit demo mode.
 
-> **No hh.ru token? No problem.** If the hh.ru token is missing or the API is blocked (DDoS‑Guard), the pipeline automatically switches to a built‑in **synthetic vacancy generator** (derived from `HH_QUERIES`) so the stage1 → stage2 → Telegram flow keeps working end‑to‑end for testing/demo.
+> **No hh.ru token?** Real vacancy collection requires working HH API access. When the source is unavailable, the cycle logs the failure and continues without creating fake vacancy records. Use `python main.py --demo` only to test Telegram delivery.
 
 ### How it works
 
-1. **Scraping** — `modules/sources/` pluggable sources fetch vacancies from job boards. The default source is hh.ru via the REST API; additional sources (e.g. Habr) can be registered via `BaseSource`. If a source is unavailable, it falls back to synthetic vacancies generated from the same query list.
+1. **Collection** — `modules/sources/` contains pluggable adapters. HH.ru uses its API and requires valid access; Habr Career requires an activated OAuth application and `HABR_ACCESS_TOKEN`; Telegram collection is opt-in and requires Telethon credentials. An unavailable source is skipped, never replaced with fake jobs.
 2. **Deduplication** — `database.py` stores vacancy IDs in SQLite, so no duplicate ever reaches you.
 3. **Two‑stage filtering** —
    * **Stage 1 (fast)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
@@ -68,12 +68,12 @@ ollama pull qwen3.5:9b
 
 ### Demo / testing without an hh.ru token
 
-No `HH_ACCESS_TOKEN`? The bot still runs end‑to‑end. Every harvest cycle falls back to **synthetic vacancies** generated from `HH_QUERIES`, so stage1 → stage2 → Telegram stays fully functional:
+No `HH_ACCESS_TOKEN`? Real HH collection may be unavailable, depending on your API access. Normal harvesting will not invent vacancies. The explicit demo command below inserts clearly labelled synthetic cards for delivery testing:
 
 ```bash
 python main.py --demo      # insert + send synthetic cards right away
 python main.py --check     # connectivity / model diagnostics
-python main.py --once      # single harvest cycle (real or synthetic)
+python main.py --once      # single real-source harvest cycle
 ```
 
 ### Commands
@@ -140,11 +140,11 @@ MIT © danarieel
 
 После нажатия **✅ Одобрить** бот запускает deep-оценку (stage 2) именно для этой вакансии: подставляет её в контекст (полное описание, стек, ссылку), пишет сопроводительное письмо на языке самой вакансии и отправляет его вам в чат. После **⏭️ Скип** — ничего не генерируется.
 
-> **No hh.ru token?** Без токена HH бот работает без ошибок. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
+> **Нет токена HH?** Для реального сбора нужен действующий доступ к API HH. При недоступности источника цикл пропускается, а фиктивные вакансии в рабочую базу не добавляются. Для проверки доставки есть отдельный `--demo`.
 
 ### Как это работает
 
-1. **Сбор** — источники из `modules/sources/` забирают вакансии. По умолчанию hh.ru через REST API; дополнительные источники (например, Habr) регистрируются через `BaseSource`. Если источник недоступен, используется **синтетический генератор** на основе списка запросов.
+1. **Сбор** — адаптеры находятся в `modules/sources/`. HH.ru использует API и требует действующий доступ; Habr Career требует активированное OAuth-приложение и `HABR_ACCESS_TOKEN`; сбор из Telegram включается отдельно и требует Telethon credentials. Недоступный источник пропускается, а не заменяется фиктивными вакансиями.
 2. **Дедупликация** — `database.py` хранит ID вакансий в SQLite, поэтому дубликаты не приходят повторно.
 3. **Двухэтапная фильтрация** —
    * **Этап 1 (быстрый)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) проверяет вакансию по жёсткому списку стоп‑слов и промпту релевантности → `{"relevant": true/false}`.
@@ -199,12 +199,12 @@ TELEGRAM_PROXY=http://user:pass@host:port
 
 ### Демо / тестирование без токена hh.ru
 
-Без токена `HH_ACCESS_TOKEN` бот работает. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
+Без `HH_ACCESS_TOKEN` реальный сбор HH может быть недоступен. Обычный сбор не создаёт выдуманные вакансии. Для проверки Telegram-доставки используйте отдельный демо-режим:
 
 ```bash
 python main.py --demo      # вставить + отправить синтетические карточки
 python main.py --check     # диагностика подключения / модели
-python main.py --once      # один цикл сбора (реальный или синтетический)
+python main.py --once      # один цикл сбора реальных вакансий
 ```
 
 ### Команды
