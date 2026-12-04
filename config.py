@@ -8,6 +8,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 
 # ── LLM / Ollama ──────────────────────────────────────────────
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
+OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "120"))
 # Both stages currently use qwen3.5:9b per project requirement
 MODEL_STAGE1 = os.getenv("MODEL_STAGE1", "qwen3.5:9b")
 MODEL_STAGE2 = os.getenv("MODEL_STAGE2", "qwen3.5:9b")
