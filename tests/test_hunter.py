@@ -125,3 +125,28 @@ async def test_stage2_prompt_mentions_language_and_traps() -> None:
         }, "resume text")
         prompt_en = mock_llm_en.call_args[0][1]
         assert "английском" in prompt_en
+
+@pytest.mark.asyncio
+async def test_stage1_invalid_llm_response_is_not_treated_as_irrelevant():
+    """Provider failures must not permanently reject vacancies."""
+    client = AsyncMock()
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={})):
+        with pytest.raises(hunter.LLMResponseError):
+            await hunter._stage1(client, {
+                "title": "DevOps Engineer",
+                "description": "Linux and Docker",
+                "employer": "Test",
+            })
+
+
+@pytest.mark.asyncio
+async def test_stage2_invalid_score_is_not_treated_as_low_score():
+    """Malformed model output must defer processing instead of rejecting a job."""
+    client = AsyncMock()
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={"verdict": "ok"})):
+        with pytest.raises(hunter.LLMResponseError):
+            await hunter._stage2(client, {
+                "title": "DevOps Engineer",
+                "description": "Linux and Docker",
+                "employer": "Test",
+            }, "resume")
