@@ -468,7 +468,9 @@ async def harvest_all_sources(db, sources=None):
                 source = get_source(key)
                 if key == "telegram":
                     # Telegram sources operate on channel names, not search queries
-                    queries = list(getattr(source, "channels", None) or config.TG_CHANNELS or ["devops_jobs"])
+                    channels = list(getattr(source, "channels", None) or config.TG_CHANNELS or ["devops_jobs"])
+                    # One Telethon session for all configured channels, not one login per channel.
+                    queries = [",".join(channels)]
                 else:
                     queries = getattr(source, "HH_QUERIES", None) or config.HH_QUERIES or ["DevOps", "SRE"]
                 async with source:
