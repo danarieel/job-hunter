@@ -61,6 +61,9 @@ class TelegramSource(BaseSource):
             for c in (query or ",".join(self.channels or [])).split(",")
             if (c or "").strip()
         ]
+        if not config.USE_TELEGRAM_CHANNELS:
+            log.debug("Telegram source disabled by USE_TELEGRAM_CHANNELS=false")
+            return []
         if not wanted:
             return []
         if not TELETHON_AVAILABLE:
