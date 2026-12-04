@@ -78,3 +78,25 @@ def test_stats(db):
     stats = db.stats()
     assert stats.get("new") == 1
     assert stats.get("approved") == 1
+
+def test_deduplication_is_global_across_active_and_rejected(db):
+    """A vacancy ID must never exist in both tables."""
+    rejected = {
+        "id": "shared-rejected",
+        "source": "hh",
+        "title": "Rejected role",
+        "employer": "Acme",
+        "url": "https://hh.ru/vacancy/1",
+    }
+    assert db.add_rejected(rejected, reason="stage1") is True
+    assert db.add_vacancy(rejected) is False
+
+    active = {
+        "id": "shared-active",
+        "source": "hh",
+        "title": "Active role",
+        "employer": "Acme",
+        "url": "https://hh.ru/vacancy/2",
+    }
+    assert db.add_vacancy(active) is True
+    assert db.add_rejected(active, reason="stage1") is False
