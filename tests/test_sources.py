@@ -152,3 +152,16 @@ async def test_telegram_source_without_credentials_returns_empty() -> None:
     src = get_source("telegram")
     vacancies = await src.fetch_vacancies(query="some_channel", page=0, per_page=10)
     assert vacancies == []
+
+@pytest.mark.asyncio
+async def test_telegram_source_respects_disabled_flag(monkeypatch) -> None:
+    """Credentials must not silently override the explicit opt-in setting."""
+    from modules.sources import get_source
+    from modules.sources import telegram as telegram_module
+
+    monkeypatch.setattr(telegram_module.config, "USE_TELEGRAM_CHANNELS", False)
+    monkeypatch.setattr(telegram_module.config, "TELEGRAM_API_ID", 12345)
+    monkeypatch.setattr(telegram_module.config, "TELEGRAM_API_HASH", "configured")
+    source = get_source("telegram")
+    vacancies = await source.fetch_vacancies(query="some_channel", page=0, per_page=10)
+    assert vacancies == []
