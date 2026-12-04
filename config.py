@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+
 # ── LLM / Ollama ──────────────────────────────────────────────
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
 # Both stages currently use qwen3.5:9b per project requirement
@@ -11,7 +13,8 @@ MODEL_STAGE1 = os.getenv("MODEL_STAGE1", "qwen3.5:9b")
 MODEL_STAGE2 = os.getenv("MODEL_STAGE2", "qwen3.5:9b")
 
 # ── Database ────────────────────────────────────────────────────
-DB_PATH = os.getenv("DB_PATH", "job_hunter.sqlite")
+DB_PATH_RAW = Path(os.getenv("DB_PATH", "job_hunter.sqlite")).expanduser()
+DB_PATH = str(DB_PATH_RAW if DB_PATH_RAW.is_absolute() else (PROJECT_ROOT / DB_PATH_RAW).resolve())
 
 # ── hh.ru API ───────────────────────────────────────────────────
 HH_API = os.getenv("HH_API", "https://api.hh.ru/vacancies")
@@ -83,6 +86,5 @@ MAX_VACANCIES_PER_CYCLE = int(os.getenv("MAX_VACANCIES_PER_CYCLE", "20"))
 HH_PROXY = os.getenv("HH_PROXY", "")  # e.g. http://user:pass@proxy:port
 
 # ── Prompt files (relative to project root) ──────────────────────
-PROJECT_ROOT = Path(__file__).resolve().parent
 STAGE1_PROMPT_PATH = PROJECT_ROOT / "modules" / "prompts" / "stage1_9b.md"
 STAGE2_PROMPT_PATH = PROJECT_ROOT / "modules" / "prompts" / "stage2_9b.md"
