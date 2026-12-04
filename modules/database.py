@@ -60,15 +60,16 @@ def _now() -> str:
 
 
 class Database:
-    def __init__(self, path: PathLike = "/home/qbd/projects/job-hunter/job_hunter.sqlite"):
+    def __init__(self, path: PathLike = "job_hunter.sqlite"):
         self.path = str(path)
+        if self.path != ":memory:" and not self.path.startswith("file:"):
+            Path(self.path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
 
     # ── internals ────────────────────────────────────────────────
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
         try:
             yield conn
             conn.commit()
@@ -78,6 +79,10 @@ class Database:
     # ── public API ────────────────────────────────────────────────
     def init(self) -> None:
         with self._connect() as conn:
+            # WAL is a database-level setting. Set it once during initialization,
+            # not on every short-lived connection where it can contend for locks.
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
             conn.executescript(SCHEMA)
 
     def is_seen(self, vacancy_id: str) -> bool:
