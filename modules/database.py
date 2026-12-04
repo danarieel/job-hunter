@@ -88,13 +88,11 @@ class Database:
         return row is not None
 
     def add_vacancy(self, data: dict, status: str = "new") -> bool:
-        """Insert a new vacancy. Returns False if id already exists (dedup)."""
-        if self.is_seen(str(data["id"])):
-            return False
+        """Insert a vacancy atomically. Returns False when its ID already exists."""
         now = _now()
         with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO vacancies
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, status, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -113,21 +111,30 @@ class Database:
                     now,
                 ),
             )
-        return True
+        return cur.rowcount == 1
 
     def add_rejected(self, data: dict, reason: str) -> bool:
-        """Log a rejected vacancy. Returns False if id already exists."""
-        if self.is_seen(str(data["id"])) or self._is_rejected_seen(str(data["id"])):
-            return False
+        """Insert a rejected vacancy atomically across active and rejected records."""
+        vacancy_id = str(data["id"])
         now = _now()
         with self._connect() as conn:
+            # Serialize the cross-table deduplication check so concurrent harvest
+            # workers cannot persist the same vacancy in both tables.
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                "SELECT 1 FROM vacancies WHERE id = ? UNION ALL "
+                "SELECT 1 FROM rejected_vacancies WHERE id = ? LIMIT 1",
+                (vacancy_id, vacancy_id),
+            ).fetchone()
+            if exists:
+                return False
             conn.execute(
                 """INSERT INTO rejected_vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, reason, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(data["id"]),
+                    vacancy_id,
                     data.get("source", "hh"),
                     data.get("title", ""),
                     data.get("employer", ""),
