@@ -141,7 +141,13 @@ async def _run_checks() -> None:
         log.warning("HH token check failed: %s", e)
 
 
-async def main() -> None:
+async def main(args: argparse.Namespace | None = None) -> None:
+    """Start the bot and harvesting worker.
+
+    ``args`` is optional for programmatic use; CLI arguments are passed explicitly
+    by the module entry point instead of relying on a module-global variable.
+    """
+    sources = args.sources if args is not None else None
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
 
@@ -170,10 +176,19 @@ async def main() -> None:
     # Launch continuous harvesting in background
     env_interval = _parse_interval()
     log.info("Starting background harvest every %s seconds", env_interval)
-    asyncio.create_task(periodic_harvest(db, env_interval, sources=args.sources))
+    harvest_task = asyncio.create_task(periodic_harvest(db, env_interval, sources=sources))
 
-    # Keep running
-    await poll_task
+    # Keep the background worker tied to the polling lifecycle and close the HTTP
+    # session on every exit path (SIGTERM, polling failure, or cancellation).
+    try:
+        await poll_task
+    finally:
+        harvest_task.cancel()
+        try:
+            await harvest_task
+        except asyncio.CancelledError:
+            pass
+        await bot.session.close()
 
 
 if __name__ == "__main__":
@@ -252,4 +267,4 @@ if __name__ == "__main__":
         asyncio.run(_demo())
         sys.exit(0)
 
-    asyncio.run(main())
+    asyncio.run(main(args))
