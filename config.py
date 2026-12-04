@@ -19,6 +19,10 @@ DB_PATH = str(DB_PATH_RAW if DB_PATH_RAW.is_absolute() else (PROJECT_ROOT / DB_P
 # ── hh.ru API ───────────────────────────────────────────────────
 HH_API = os.getenv("HH_API", "https://api.hh.ru/vacancies")
 
+# ── Habr Career API (requires an activated OAuth application) ─────
+HABR_API = os.getenv("HABR_API", "https://api.habr.ru")
+HABR_ACCESS_TOKEN = os.getenv("HABR_ACCESS_TOKEN", "")
+
 # OAuth2 Client Credentials (ваше приложение #20181)
 HH_CLIENT_ID = os.getenv("HH_CLIENT_ID", "")
 HH_CLIENT_SECRET = os.getenv("HH_CLIENT_SECRET", "")
