@@ -15,6 +15,7 @@ if __package__ is None:
 
 from aiogram import Bot, Dispatcher, F, types
 from aiogram.filters import Command
+from aiogram.dispatcher.middlewares.base import BaseMiddleware
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
@@ -45,6 +46,36 @@ def _filter_by_source(rows: list, source: str) -> list[dict]:
 
 def _esc(s: str) -> str:
     return html_escape(str(s or ""), quote=True)
+
+
+def _is_authorized_chat(chat_id: int | str | None) -> bool:
+    """Only the configured private chat may access vacancies and bot controls."""
+    try:
+        return int(chat_id) == int(config.TELEGRAM_CHAT_ID)
+    except (TypeError, ValueError):
+        return False
+
+
+class OwnerOnlyMiddleware(BaseMiddleware):
+    """Block all messages and callbacks outside the configured owner chat."""
+
+    async def __call__(self, handler, event, data):
+        if isinstance(event, types.Message):
+            chat_id = event.chat.id
+        elif isinstance(event, types.CallbackQuery) and event.message:
+            chat = getattr(event.message, "chat", None)
+            chat_id = getattr(chat, "id", None)
+        else:
+            chat_id = None
+
+        if not _is_authorized_chat(chat_id):
+            if isinstance(event, types.Message):
+                await event.answer("Доступ запрещён.")
+            elif isinstance(event, types.CallbackQuery):
+                await event.answer("Доступ запрещён.", show_alert=True)
+            return None
+
+        return await handler(event, data)
 
 
 def _short(s: str, n: int = 160) -> str:
@@ -214,7 +245,10 @@ async def _generate_cover_letter(vacancy: dict) -> str:
 
 
 def register_handlers(dispatcher: Dispatcher) -> None:
-    """Register all message/callback handlers on the dispatcher."""
+    """Register owner-only message/callback handlers on the dispatcher."""
+    owner_middleware = OwnerOnlyMiddleware()
+    dispatcher.message.outer_middleware(owner_middleware)
+    dispatcher.callback_query.outer_middleware(owner_middleware)
 
     @dispatcher.message(Command("start"))
     async def cmd_start(m: types.Message):
@@ -897,7 +931,7 @@ async def send_pending_cards() -> int:
     """Send all 'new' vacancies to the saved chat_id (fallback to config.TELEGRAM_CHAT_ID)."""
     if not db or not bot_instance:
         return 0
-    target = db.get_setting("chat_id") or config.TELEGRAM_CHAT_ID
+    target = config.TELEGRAM_CHAT_ID
     rows = db.get_unnotified()
     sent = 0
     for r in rows:
