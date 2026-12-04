@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 from typing import Optional
 
+import config
 from modules.sources import BaseSource, RateLimitError, Vacancy, register_source
 
 log = logging.getLogger(__name__)
@@ -23,6 +25,40 @@ class HHSource(BaseSource):
     BURST = 1
     TIMEOUT = 30.0
     MAX_RETRIES = 3
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._access_token = config.HH_ACCESS_TOKEN
+        self._token_expires_at = config.HH_TOKEN_EXPIRES_AT
+
+    async def _auth_headers(self) -> dict | None:
+        """Return a valid HH bearer token, refreshing through client credentials if needed."""
+        if self._access_token and (
+            not self._token_expires_at or time.time() < self._token_expires_at - 60
+        ):
+            return {"Authorization": f"Bearer {self._access_token}"}
+
+        if not (config.HH_CLIENT_ID and config.HH_CLIENT_SECRET):
+            log.warning("hh.ru source skipped: valid HH_ACCESS_TOKEN or OAuth client credentials are required")
+            return None
+
+        response = await self._client.post(
+            "https://hh.ru/oauth/token",
+            data={
+                "grant_type": "client_credentials",
+                "client_id": config.HH_CLIENT_ID,
+                "client_secret": config.HH_CLIENT_SECRET,
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        self._access_token = payload.get("access_token", "")
+        self._token_expires_at = time.time() + int(payload.get("expires_in", 3600))
+        if not self._access_token:
+            raise RuntimeError("hh.ru OAuth response did not contain access_token")
+        return {"Authorization": f"Bearer {self._access_token}"}
 
     async def fetch_vacancies(
         self,
@@ -43,7 +79,12 @@ class HHSource(BaseSource):
         if extra_params.get("schedule"):
             params["schedule"] = extra_params["schedule"]
 
-        resp = await self._client.get(f"{self.BASE_URL}/vacancies", params=params)
+        auth_headers = await self._auth_headers()
+        if auth_headers is None:
+            return []
+        resp = await self._client.get(
+            f"{self.BASE_URL}/vacancies", params=params, headers=auth_headers
+        )
         if resp.status_code == 429:
             raise RateLimitError("hh.ru rate limited")
         resp.raise_for_status()
