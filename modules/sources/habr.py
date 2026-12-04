@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+
 import config
 
 from modules.sources import BaseSource, RateLimitError, Vacancy, register_source
