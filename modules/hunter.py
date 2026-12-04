@@ -32,6 +32,11 @@ from modules.sources import telegram as _telegram_source  # noqa: F401
 
 log = logging.getLogger(__name__)
 
+
+class LLMResponseError(RuntimeError):
+    """Raised when an LLM response is unusable and must not drive a rejection."""
+
+
 STOP_WORDS = [
     "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
     "оператор", "кассир", "курьер", "охранник", "бухгалтер",
@@ -284,7 +289,10 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
         "employer": vacancy["employer"],
         "description": vacancy["description"],
     }), stage=1)
-    return bool(data.get("relevant"))
+    relevant = data.get("relevant")
+    if not isinstance(relevant, bool):
+        raise LLMResponseError("Stage 1 response is missing a boolean `relevant` field")
+    return relevant
 
 
 def _detect_vacancy_language(vacancy: dict) -> str:
@@ -349,10 +357,16 @@ async def _stage2(
             f" Отклики пользователя: {fb_lines}"
         )
     data = await _llm(client, prompt, stage=2)
+    try:
+        score = int(data["score"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise LLMResponseError("Stage 2 response is missing a valid score") from exc
+    if not 0 <= score <= 10:
+        raise LLMResponseError(f"Stage 2 score is outside the expected 0..10 range: {score}")
     return {
-        "score": int(data.get("score", 0)),
-        "verdict": data.get("verdict", ""),
-        "cover_letter": data.get("cover_letter", ""),
+        "score": score,
+        "verdict": str(data.get("verdict") or ""),
+        "cover_letter": str(data.get("cover_letter") or ""),
     }
 
 
@@ -388,7 +402,7 @@ async def harvest(db, source: str = "all") -> int:
             log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)",
                      len(raw), config.MAX_VACANCIES_PER_CYCLE)
 
-        vacancies = raw + await fetch_telegram(client, config.TG_CHANNELS)
+        vacancies = (raw + await fetch_telegram(client, config.TG_CHANNELS))[:max(0, config.MAX_VACANCIES_PER_CYCLE)]
         if source != "all":
             vacancies = [v for v in vacancies if v.get("source") == source]
         resume_text = await _fetch_resume_text(config.RESUME_URL)
@@ -442,10 +456,14 @@ async def harvest_all_sources(db, sources=None):
         selected = list_sources()
 
     total_added = 0
+    processed = 0
+    max_vacancies = max(0, config.MAX_VACANCIES_PER_CYCLE)
     async with httpx.AsyncClient() as client:
         resume_text = await _fetch_resume_text(config.RESUME_URL)
         feedback = db.get_recent_feedback(limit=5) if db is not None else None
         for key in selected:
+            if processed >= max_vacancies:
+                break
             try:
                 source = get_source(key)
                 if key == "telegram":
@@ -455,12 +473,17 @@ async def harvest_all_sources(db, sources=None):
                     queries = getattr(source, "HH_QUERIES", None) or config.HH_QUERIES or ["DevOps", "SRE"]
                 async with source:
                     for query in queries:
+                        if processed >= max_vacancies:
+                            break
                         try:
                             vacancies = await source.search(query=query, page=0, per_page=50)
                         except Exception as e:
                             log.warning("Source %s query %r failed: %s", key, query, e)
                             continue
                         for vac in vacancies:
+                            if processed >= max_vacancies:
+                                break
+                            processed += 1
                             if db.is_seen(vac.id):
                                 continue
                             v = vac.to_db_dict()
