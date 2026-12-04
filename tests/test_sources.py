@@ -165,3 +165,25 @@ async def test_telegram_source_respects_disabled_flag(monkeypatch) -> None:
     source = get_source("telegram")
     vacancies = await source.fetch_vacancies(query="some_channel", page=0, per_page=10)
     assert vacancies == []
+
+@pytest.mark.asyncio
+async def test_hh_source_skips_when_oauth_is_not_configured(monkeypatch) -> None:
+    from modules.sources import hh as hh_module
+
+    monkeypatch.setattr(hh_module.config, "HH_ACCESS_TOKEN", "")
+    monkeypatch.setattr(hh_module.config, "HH_TOKEN_EXPIRES_AT", 0)
+    monkeypatch.setattr(hh_module.config, "HH_CLIENT_ID", "")
+    monkeypatch.setattr(hh_module.config, "HH_CLIENT_SECRET", "")
+    source = hh_module.HHSource()
+    vacancies = await source.fetch_vacancies(query="DevOps", page=0, per_page=10)
+    assert vacancies == []
+
+
+@pytest.mark.asyncio
+async def test_hh_source_uses_configured_bearer_token(monkeypatch) -> None:
+    from modules.sources import hh as hh_module
+
+    monkeypatch.setattr(hh_module.config, "HH_ACCESS_TOKEN", "test-token")
+    monkeypatch.setattr(hh_module.config, "HH_TOKEN_EXPIRES_AT", 0)
+    source = hh_module.HHSource()
+    assert await source._auth_headers() == {"Authorization": "Bearer test-token"}
