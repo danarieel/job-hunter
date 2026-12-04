@@ -529,7 +529,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
                     url = _esc(r["url"] or "")
-                    src = r.get("source", "")
+                    src = _esc(r.get("source", ""))
                     text += (
                         f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
                         f"\n  ID: {vid}"
