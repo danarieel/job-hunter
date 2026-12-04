@@ -60,6 +60,10 @@ class RateLimiter:
     """Token-bucket rate limiter with burst allowance."""
 
     def __init__(self, rate: float, burst: int = 1):
+        if rate <= 0:
+            raise ValueError("rate must be greater than zero")
+        if burst < 1:
+            raise ValueError("burst must be at least one")
         self.rate = rate
         self.burst = burst
         self._tokens = float(burst)
@@ -67,18 +71,19 @@ class RateLimiter:
         self._lock = asyncio.Lock()
 
     async def acquire(self) -> None:
+        # Keep the lock while waiting. Releasing it before sleep lets concurrent
+        # callers all wait for the same token and then burst together.
         async with self._lock:
-            now = time.monotonic()
-            elapsed = now - self._last
-            self._tokens = min(self.burst, self._tokens + elapsed * self.rate)
-            if self._tokens >= 1:
-                self._tokens -= 1
+            while True:
+                now = time.monotonic()
+                elapsed = now - self._last
+                self._tokens = min(self.burst, self._tokens + elapsed * self.rate)
                 self._last = now
-                return
-            wait_time = (1 - self._tokens) / self.rate
-            self._tokens = 0
-            self._last = now
-        await asyncio.sleep(wait_time)
+                if self._tokens >= 1:
+                    self._tokens -= 1
+                    return
+                wait_time = (1 - self._tokens) / self.rate
+                await asyncio.sleep(wait_time)
 
 
 class CircuitBreaker:
