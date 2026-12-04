@@ -45,7 +45,7 @@ async def _one_harvest(db: Database, sources: list[str] | None = None) -> int:
     """Run a single harvest cycle, log details, return number of added vacancies."""
     try:
         log.info("Starting harvest cycle (sources=%s)...", sources or "all")
-        if sources and sources != ["all"]:
+        if sources is not None:
             added = await hunter.harvest_all_sources(db, sources)
         else:
             added = await hunter.harvest(db)
@@ -194,7 +194,7 @@ async def main(args: argparse.Namespace | None = None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Job Hunter AI Career Agent")
     parser.add_argument("--sources", nargs="+", default=None,
-                        choices=["hh", "habr", "telegram", "synthetic", "all"],
+                        choices=["hh", "habr", "telegram", "all"],
                         help="Which sources to harvest (default: all)")
     parser.add_argument("--verify", action="store_true", help="Run verification suite and exit")
     args, _ = parser.parse_known_args(sys.argv[1:])
