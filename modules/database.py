@@ -83,7 +83,9 @@ class Database:
     def is_seen(self, vacancy_id: str) -> bool:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM vacancies WHERE id = ?", (vacancy_id,)
+                "SELECT 1 FROM vacancies WHERE id = ? UNION ALL "
+                "SELECT 1 FROM rejected_vacancies WHERE id = ? LIMIT 1",
+                (vacancy_id, vacancy_id),
             ).fetchone()
         return row is not None
 
