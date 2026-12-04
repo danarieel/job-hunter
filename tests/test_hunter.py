@@ -150,3 +150,20 @@ async def test_stage2_invalid_score_is_not_treated_as_low_score():
                 "description": "Linux and Docker",
                 "employer": "Test",
             }, "resume")
+
+@pytest.mark.asyncio
+async def test_ollama_uses_stage_specific_model(monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = AsyncMock()
+    response = MagicMock()
+    response.raise_for_status.return_value = None
+    response.json.return_value = {"response": '{"ok": true}'}
+    client.post = AsyncMock(return_value=response)
+    monkeypatch.setattr(hunter.config, "MODEL_STAGE1", "model-stage-one")
+    monkeypatch.setattr(hunter.config, "MODEL_STAGE2", "model-stage-two")
+
+    result = await hunter._ollama(client, "prompt", stage=2)
+
+    assert result == {"ok": True}
+    assert client.post.call_args.kwargs["json"]["model"] == "model-stage-two"
