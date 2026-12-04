@@ -402,7 +402,17 @@ async def harvest(db, source: str = "all") -> int:
             log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)",
                      len(raw), config.MAX_VACANCIES_PER_CYCLE)
 
-        vacancies = (raw + await fetch_telegram(client, config.TG_CHANNELS))[:max(0, config.MAX_VACANCIES_PER_CYCLE)]
+        telegram_vacancies = await fetch_telegram(client, config.TG_CHANNELS)
+        # Interleave sources so a busy HH result set cannot starve Telegram.
+        vacancies = []
+        limit = max(0, config.MAX_VACANCIES_PER_CYCLE)
+        for index in range(max(len(raw), len(telegram_vacancies))):
+            if index < len(raw) and len(vacancies) < limit:
+                vacancies.append(raw[index])
+            if index < len(telegram_vacancies) and len(vacancies) < limit:
+                vacancies.append(telegram_vacancies[index])
+            if len(vacancies) >= limit:
+                break
         if source != "all":
             vacancies = [v for v in vacancies if v.get("source") == source]
         resume_text = await _fetch_resume_text(config.RESUME_URL)
@@ -455,15 +465,23 @@ async def harvest_all_sources(db, sources=None):
     if "all" in selected:
         selected = list_sources()
 
+    # Do not let disabled optional adapters consume the per-source quota.
+    selected = [
+        key for key in selected
+        if not (key == "habr" and not config.HABR_ACCESS_TOKEN)
+        and not (key == "telegram" and not config.USE_TELEGRAM_CHANNELS)
+    ]
     total_added = 0
     processed = 0
     max_vacancies = max(0, config.MAX_VACANCIES_PER_CYCLE)
+    source_quota = max(1, (max_vacancies + max(1, len(selected)) - 1) // max(1, len(selected)))
     async with httpx.AsyncClient() as client:
         resume_text = await _fetch_resume_text(config.RESUME_URL)
         feedback = db.get_recent_feedback(limit=5) if db is not None else None
         for key in selected:
             if processed >= max_vacancies:
                 break
+            source_processed = 0
             try:
                 source = get_source(key)
                 if key == "telegram":
@@ -483,11 +501,12 @@ async def harvest_all_sources(db, sources=None):
                             log.warning("Source %s query %r failed: %s", key, query, e)
                             continue
                         for vac in vacancies:
-                            if processed >= max_vacancies:
+                            if processed >= max_vacancies or source_processed >= source_quota:
                                 break
-                            processed += 1
                             if db.is_seen(vac.id):
                                 continue
+                            processed += 1
+                            source_processed += 1
                             v = vac.to_db_dict()
                             v["source"] = key
                             if not await _stage1(client, v):
