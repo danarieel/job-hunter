@@ -88,16 +88,25 @@ class Database:
         return row is not None
 
     def add_vacancy(self, data: dict, status: str = "new") -> bool:
-        """Insert a vacancy atomically. Returns False when its ID already exists."""
+        """Insert a vacancy atomically across active and rejected records."""
+        vacancy_id = str(data["id"])
         now = _now()
         with self._connect() as conn:
-            cur = conn.execute(
-                """INSERT OR IGNORE INTO vacancies
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                "SELECT 1 FROM vacancies WHERE id = ? UNION ALL "
+                "SELECT 1 FROM rejected_vacancies WHERE id = ? LIMIT 1",
+                (vacancy_id, vacancy_id),
+            ).fetchone()
+            if exists:
+                return False
+            conn.execute(
+                """INSERT INTO vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, status, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(data["id"]),
+                    vacancy_id,
                     data.get("source", "hh"),
                     data.get("title", ""),
                     data.get("employer", ""),
@@ -111,7 +120,7 @@ class Database:
                     now,
                 ),
             )
-        return cur.rowcount == 1
+        return True
 
     def add_rejected(self, data: dict, reason: str) -> bool:
         """Insert a rejected vacancy atomically across active and rejected records."""
