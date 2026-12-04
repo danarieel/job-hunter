@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-import os
+import config
 
 from modules.sources import BaseSource, RateLimitError, Vacancy, register_source
 
@@ -16,7 +16,7 @@ class HabrSource(BaseSource):
     SOURCE_KEY = "habr"
     # habr.com careers API (env-overridable; default was previously a copy-paste
     # of the hh.ru API host, which is why the source kept failing)
-    BASE_URL = os.getenv("HABR_API", "https://api.habr.ru")
+    BASE_URL = config.HABR_API.rstrip("/")
     DEFAULT_HEADERS = {
         "User-Agent": "JobHunter/1.0 (job-hunter-bot)",
     }
@@ -32,6 +32,10 @@ class HabrSource(BaseSource):
         per_page: int = 50,
         **extra_params,
     ) -> list[Vacancy]:
+        if not config.HABR_ACCESS_TOKEN:
+            log.info("Habr Career source disabled: configure an activated OAuth app and HABR_ACCESS_TOKEN")
+            return []
+
         params = {
             "text": query,
             "page": page,
@@ -40,7 +44,11 @@ class HabrSource(BaseSource):
         if extra_params.get("area"):
             params["area"] = extra_params["area"]
 
-        resp = await self._client.get(f"{self.BASE_URL}/vacancies", params=params)
+        resp = await self._client.get(
+            f"{self.BASE_URL}/vacancies",
+            params=params,
+            headers={"Authorization": f"Bearer {config.HABR_ACCESS_TOKEN}"},
+        )
         if resp.status_code == 429:
             raise RateLimitError("habr rate limited")
         resp.raise_for_status()
