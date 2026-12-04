@@ -90,14 +90,17 @@ def test_vacancy_dataclass():
 
 
 @pytest.mark.asyncio
-async def test_rate_limiter_allows_burst_then_waits():
+async def test_rate_limiter_serializes_concurrent_callers():
     rl = RateLimiter(rate=10.0, burst=1)
-    start = asyncio.get_event_loop().time()
-    await rl.acquire()
-    await asyncio.sleep(0.05)
-    await rl.acquire()
-    elapsed = asyncio.get_event_loop().time() - start
-    assert elapsed >= 0
+    start = asyncio.get_running_loop().time()
+    await asyncio.gather(rl.acquire(), rl.acquire(), rl.acquire())
+    elapsed = asyncio.get_running_loop().time() - start
+    assert elapsed >= 0.15
+
+
+def test_rate_limiter_rejects_invalid_rate():
+    with pytest.raises(ValueError):
+        RateLimiter(rate=0)
 
 
 @pytest.mark.asyncio
