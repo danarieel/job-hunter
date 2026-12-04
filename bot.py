@@ -279,7 +279,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             verdict = _esc(r["verdict"] or "—")
             cl = _esc(_short(r["cover_letter"] or "", 160))
             url = _esc(r["url"] or "")
-            src = r.get("source", "")
+            src = _esc(r.get("source", ""))
             src_badge = f" [{src}]" if src else ""
             text += (
                 f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score})"
@@ -314,7 +314,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await m.answer("База данных не инициализирована.")
             return
         db.set_status(parts[1], "approved")
-        await m.answer(f"Вакансия {parts[1]} → <b>approved</b>", parse_mode="HTML")
+        await m.answer(f"Вакансия {_esc(parts[1])} → <b>approved</b>", parse_mode="HTML")
         # Generate personalised cover letter on approval (deep eval on demand)
         vac = db.get_vacancy_by_id(parts[1]) if hasattr(db, "get_vacancy_by_id") else None
         if vac is not None:
@@ -336,7 +336,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await m.answer("База данных не инициализирована.")
             return
         db.set_status(parts[1], "skipped")
-        await m.answer(f"Вакансия {parts[1]} → <b>skipped</b>", parse_mode="HTML")
+        await m.answer(f"Вакансия {_esc(parts[1])} → <b>skipped</b>", parse_mode="HTML")
 
     @dispatcher.message(Command("menu"))
     async def cmd_menu(m: types.Message):
@@ -372,7 +372,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         for r in found[:10]:
             url = _esc(r.get("url") or "")
             text += (
-                f"\n\n• <b>{_esc(r['title'])}</b> [{r.get('source', '')}] — {_esc(r['employer'])}\n"
+                f"\n\n• <b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — {_esc(r['employer'])}\n"
                 f"  score={r['score']} · ID: <code>{_esc(str(r['id']))}</code>"
             )
             if url:
@@ -392,7 +392,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         for r in rows:
             score = r["score"] if r["score"] is not None else "—"
             reason = r["reason"] or "?"
-            text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={reason}\n"
+            text += f"- ID {_esc(str(r['id']))} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(reason)}\n"
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.callback_query(F.data.startswith("menu:"))
@@ -495,7 +495,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
                     url = _esc(r["url"] or "")
-                    src = r.get("source", "")
+                    src = _esc(r.get("source", ""))
                     text += (
                         f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
                         f"\n  ID: {vid}"
@@ -564,7 +564,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 text = "Последние 20 отклонённых:\n"
                 for r in rows:
                     score = r["score"] if r["score"] is not None else "—"
-                    text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={r['reason']}\n"
+                    text += f"- ID {_esc(str(r['id']))} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(r['reason'])}\n"
                 await q.message.edit_text(text, reply_markup=_main_menu())
             await q.answer()
             return
@@ -783,7 +783,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         db.set_status(vid, "approved")
         try:
             await q.message.edit_text(
-                f"✅ Вакансия <b>одобрена</b> (ID {vid}).", parse_mode="HTML"
+                f"✅ Вакансия <b>одобрена</b> (ID {_esc(vid)}).", parse_mode="HTML"
             )
         except Exception:
             pass
@@ -816,7 +816,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         db.set_status(vid, "skipped")
         try:
             await q.message.edit_text(
-                f"⏭️ Вакансия <b>пропущена</b> (ID {vid}).", parse_mode="HTML"
+                f"⏭️ Вакансия <b>пропущена</b> (ID {_esc(vid)}).", parse_mode="HTML"
             )
         except Exception:
             pass
