@@ -14,8 +14,8 @@ if __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiogram import Bot, Dispatcher, F, types
-from aiogram.filters import Command
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
+from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 import config
