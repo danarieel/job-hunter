@@ -10,20 +10,27 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
-    "aiogram",
-    "httpx",
-    "python-dotenv",
-    "telethon",
-    "tenacity>=8.2",
-    "aiohttp-socks>=0.9",
+    "aiogram>=3.7,<4",
+    "httpx>=0.27,<1",
+    "python-dotenv>=1,<2",
+    "telethon>=1.34,<2",
+    "tenacity>=8.2,<10",
+    "aiohttp-socks>=0.9,<1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.23,<2", "ruff>=0.5,<1"]
+
+[tool.setuptools]
+py-modules = ["main", "bot", "config"]
+include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["modules*", "bot*", "config*"]
+
+[tool.setuptools.package-data]
+modules = ["prompts/*.md"]
 
 [tool.ruff]
 line-length = 120
