@@ -100,3 +100,14 @@ def test_deduplication_is_global_across_active_and_rejected(db):
     }
     assert db.add_vacancy(active) is True
     assert db.add_rejected(active, reason="stage1") is False
+
+def test_is_seen_includes_rejected_vacancies(db):
+    vacancy = {
+        "id": "rejected-is-seen",
+        "source": "hh",
+        "title": "Rejected role",
+        "employer": "Acme",
+        "url": "https://hh.ru/vacancy/3",
+    }
+    assert db.add_rejected(vacancy, reason="stage1") is True
+    assert db.is_seen("rejected-is-seen") is True
