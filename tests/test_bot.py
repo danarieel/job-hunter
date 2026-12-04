@@ -127,3 +127,11 @@ async def test_generate_cover_letter_returns_llm_result() -> None:
 async def test_generate_cover_letter_empty_when_no_vacancy() -> None:
     """_generate_cover_letter returns empty string for empty vacancy."""
     assert await tg_bot._generate_cover_letter({}) == ""
+
+def test_owner_chat_authorization(monkeypatch) -> None:
+    monkeypatch.setattr(tg_bot.config, "TELEGRAM_CHAT_ID", "-100123456")
+    assert tg_bot._is_authorized_chat(-100123456) is True
+    assert tg_bot._is_authorized_chat("-100123456") is True
+    assert tg_bot._is_authorized_chat(123456) is False
+    assert tg_bot._is_authorized_chat("not-a-chat-id") is False
+    assert tg_bot._is_authorized_chat(None) is False
