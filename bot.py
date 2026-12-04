@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from html import escape as html_escape
 import sys
+from html import escape as html_escape
 from pathlib import Path
 from typing import Optional
 
