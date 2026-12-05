@@ -173,7 +173,7 @@ python main.py --once --sources all
 python main.py --demo
 ```
 
-- `--check` выполняет диагностические проверки подключений без создания или изменения базы данных.
+- `--check` выполняет диагностические проверки подключений без создания или изменения базы данных. Ошибки отдельных проверок выводятся в лог, но сами по себе не приводят к ненулевому exit code; используйте вывод команды для ручной диагностики, а не как CI health gate.
 - `--verify` запускает встроенный набор проверок приложения и завершает работу.
 - `--once` выполняет один цикл сбора.
 - `--sources` выбирает зарегистрированные адаптеры источников; допустимые значения: `hh`, `telegram`, `all`.
@@ -451,7 +451,7 @@ python main.py --once --sources all
 python main.py --demo
 ```
 
-- `--check` runs connectivity diagnostics without creating or modifying the database.
+- `--check` runs connectivity diagnostics without creating or modifying the database. Individual check failures are logged but do not produce a non-zero exit code; treat the output as a diagnostic report, not as a CI health gate.
 - `--verify` runs the built-in application verification suite and exits.
 - `--once` runs one harvest cycle.
 - `--sources` selects registered source adapters; accepted values are `hh`, `telegram`, and `all`.
