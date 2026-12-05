@@ -46,7 +46,7 @@ class HHSource(BaseSource):
         self._access_token = config.HH_ACCESS_TOKEN
         self._token_expires_at = config.HH_TOKEN_EXPIRES_AT
 
-    async def _auth_headers(self, force_refresh: bool = False) -> dict[str, str]:
+    async def auth_headers(self, force_refresh: bool = False) -> dict[str, str]:
         """Return cached bearer credentials or refresh them using OAuth."""
         now = int(time.time())
         if (
