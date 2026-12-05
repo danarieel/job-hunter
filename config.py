@@ -47,10 +47,6 @@ HH_PER_PAGE = _int_env("HH_PER_PAGE", 100, minimum=1)
 HH_MAX_PAGES = _int_env("HH_MAX_PAGES", 3, minimum=1)
 HH_PROXY = os.getenv("HH_PROXY", "")
 
-# Habr Career is disabled unless an activated API application is configured.
-HABR_API = os.getenv("HABR_API", "").rstrip("/")
-HABR_API_TOKEN = os.getenv("HABR_API_TOKEN", "")
-
 # Telegram bot
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
