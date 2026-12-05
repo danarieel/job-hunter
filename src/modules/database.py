@@ -5,7 +5,7 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Union
 
@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
 """
 
+SCHEMA_VERSION = 2
 VALID_STATUSES = {"new", "sent", "approved", "skipped"}
 
 
@@ -140,9 +141,9 @@ class Database:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             version = int(conn.execute("PRAGMA user_version").fetchone()[0])
-            if version > 2:
+            if version > SCHEMA_VERSION:
                 raise RuntimeError(
-                    f"Database schema version {version} is newer than supported version 2"
+                    f"Database schema version {version} is newer than supported version {SCHEMA_VERSION}"
                 )
             if version == 0:
                 conn.executescript(
@@ -171,7 +172,7 @@ class Database:
 
         now_dt = datetime.now(timezone.utc)
         now = now_dt.isoformat()
-        expired_before = (now_dt - __import__("datetime").timedelta(seconds=lease_seconds)).isoformat()
+        expired_before = (now_dt - timedelta(seconds=lease_seconds)).isoformat()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
