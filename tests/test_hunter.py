@@ -1,7 +1,7 @@
 """Tests for the hunter module (synthetic generation + mocked LLM stages)."""
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -167,7 +167,6 @@ async def test_ollama_uses_stage_specific_model(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_hh_authentication_refreshes_after_unauthorized_response(monkeypatch):
-    from unittest.mock import MagicMock
     from modules.sources import hh as hh_module
 
     monkeypatch.setattr(hh_module.config, "HH_ACCESS_TOKEN", "expired-token")
