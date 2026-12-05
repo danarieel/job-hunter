@@ -58,3 +58,10 @@ Run `python -m compileall`, `python -m pytest`, Ruff checks, and `docker compose
 - The Python 3.12 test job exposed that regression (59 passed, 1 failed); the implementation and test were corrected in subsequent commits.
 - The latest branch-head CI run must complete before this phase can be marked green.
 - Credential-backed integration checks and deployment-host backup/restore checks remain manual operational gates.
+
+
+### Follow-up regression findings
+
+- Rejection comments were redacted in the feedback table but were also copied into the rejected-vacancy reason field without redaction. Both direct rejection insertion and active-vacancy rejection now sanitize and bound reason text.
+- The explicit `:memory:` SQLite mode opened a fresh isolated database for each operation. It now uses a shared in-memory URI held alive by an anchor connection, with an explicit close method and a persistence regression test.
+- Address masking now consumes the full labeled value through commas, stopping at line/field boundaries so salary ranges remain intact.
