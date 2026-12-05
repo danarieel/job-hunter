@@ -298,14 +298,6 @@ async def harvest_all_sources(db, sources=None):
     if "all" in selected:
         selected = list_sources()
 
-    if "habr" in selected:
-        if not explicit_sources:
-            selected.remove("habr")
-            log.info("Habr Career is explicit-only and was excluded from the default harvest")
-        elif not (config.HABR_API and config.HABR_API_TOKEN):
-            selected.remove("habr")
-            log.warning("Habr Career was requested but HABR_API/HABR_API_TOKEN are not configured")
-
     if "telegram" in selected:
         if not config.USE_TELEGRAM_CHANNELS:
             selected.remove("telegram")
