@@ -986,22 +986,42 @@ async def send_pending_cards() -> int:
     if not db or not bot_instance or not config.TELEGRAM_CHAT_ID:
         return 0
     async with _send_lock:
-        rows = db.get_unnotified()
+        rows = db.claim_unnotified()
         sent = 0
         for row in rows:
+            vacancy_id = str(row["id"])
             try:
                 await bot_instance.send_message(
                     chat_id=config.TELEGRAM_CHAT_ID,
                     text=_format_card(dict(row)),
                     parse_mode="HTML",
-                    reply_markup=_vacancy_keyboard(str(row["id"])),
+                    reply_markup=_vacancy_keyboard(vacancy_id),
                 )
-                db.set_status(str(row["id"]), "sent")
-                sent += 1
             except Exception as exc:
+                try:
+                    db.release_delivery_claim(vacancy_id)
+                except Exception as release_exc:
+                    log.error(
+                        "Failed to release Telegram delivery lease for %s: %s",
+                        _esc(vacancy_id),
+                        mask_text(str(release_exc)),
+                    )
                 log.warning(
                     "Failed to send card %s: %s",
-                    _esc(row["id"]),
+                    _esc(vacancy_id),
+                    mask_text(str(exc)),
+                )
+                continue
+
+            try:
+                if db.set_status(vacancy_id, "sent"):
+                    sent += 1
+            except Exception as exc:
+                # Keep the lease until expiry: immediate release could resend a
+                # message that Telegram accepted before the database error.
+                log.error(
+                    "Telegram accepted card %s but status persistence failed: %s",
+                    _esc(vacancy_id),
                     mask_text(str(exc)),
                 )
         return sent
