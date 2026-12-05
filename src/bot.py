@@ -246,7 +246,7 @@ def _format_card(v: dict) -> str:
         link_label = "Ссылка"
         src_badge = ""
 
-    if isinstance(url, str) and len(url) > 1_500:
+    if isinstance(url, str) and len(url) > 700:
         url = ""
 
     score = _score_value(v.get("score"))
@@ -263,10 +263,10 @@ def _format_card(v: dict) -> str:
         score_emoji = "🔴"
 
     lines = [
-        f"<b>{_esc_limited(v.get('title', ''), 300)}</b> {src_badge}",
-        f"🏢 {_esc_limited(v.get('employer', ''), 200)}",
+        f"<b>{_esc_limited(v.get('title', ''), 250)}</b> {src_badge}",
+        f"🏢 {_esc_limited(v.get('employer', ''), 150)}",
         f"{score_emoji} <b>Оценка:</b> {score}/10",
-        f"💬 <b>Вердикт:</b> {_esc_limited(v.get('verdict') or '—', 900)}",
+        f"💬 <b>Вердикт:</b> {_esc_limited(v.get('verdict') or '—', 700)}",
         "",
     ]
     if url:
@@ -274,7 +274,7 @@ def _format_card(v: dict) -> str:
     lines.extend([
         "",
         "📝 <b>Сопроводительное письмо:</b>",
-        _esc_limited(v.get("cover_letter") or "—", 1_400),
+        _esc_limited(v.get("cover_letter") or "—", 1_000),
     ])
     return "\n".join(lines)
 
@@ -1024,7 +1024,10 @@ async def send_pending_cards() -> int:
                     except TelegramRetryAfter as exc:
                         if attempt == 1:
                             raise
-                        await asyncio.sleep(min(float(exc.retry_after), 60.0))
+                        retry_after = float(exc.retry_after)
+                        if retry_after >= 240:
+                            raise
+                        await asyncio.sleep(retry_after)
                 if not db.mark_notification_sent(vacancy_id):
                     log.error(
                         "Telegram accepted card %s but its delivery state could not be finalized",

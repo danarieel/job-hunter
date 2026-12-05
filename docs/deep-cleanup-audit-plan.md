@@ -1,57 +1,66 @@
-# Deep Cleanup Audit Report
+# Engineering and Security Hardening Audit
 
-**Audit baseline:** `main` at `1e91c3b`  
-**Working branch:** `refactor/deep-cleanup`  
-**Last documentation review:** 2026-12-05
+**Baseline:** `main` at `52861a96e97e70a8ec43babe09c8ab29015605da`  
+**Working branch:** `refactor/deep-cleanup-hardening`  
+**Audit date:** 2026-12-05
 
-## Scope and completed work
+## Scope
 
-- [x] Replace personalized resume/profile content in `.env.example` with neutral placeholders.
-- [x] Expand Git and Docker ignore rules for environment files, credentials, private keys, SQLite files and sidecars, backups, logs, exports, and client sessions.
-- [x] Add recursive secret and PII redaction for structured payloads, byte strings, opaque objects, labeled identity fields, addresses, email addresses, and common phone formats.
-- [x] Add synthetic regression tests for redaction boundaries, malformed payloads, rejection reasons, and repository artifact detection.
-- [x] Add a Git-path hygiene scanner covering tracked files and paths in reachable Git history.
-- [x] Harden SQLite identifier validation, restrictive file permissions, atomic cross-table deduplication, rejection metadata redaction, and in-memory database lifecycle.
-- [x] Remove duplicate legacy collectors and route harvesting through source adapters.
-- [x] Harden LLM provider selection and response validation; defer affected vacancies when a provider fails.
-- [x] Restrict Telegram actions to the configured private owner chat; escape HTML and validate source URLs.
-- [x] Stop exposing resume contents and numeric chat identifiers in bot settings.
-- [x] Pin direct Python dependencies and container images; run application containers as non-root.
-- [x] Use named volumes for SQLite/session data and Ollama models; keep Ollama loopback-bound on the host.
-- [x] Add CI for Python 3.10 and 3.12, Ruff, compilation, pytest, repository hygiene, pip-audit, Compose validation, application image build, and Gitleaks.
-- [x] Align README, environment template, local verification script, Makefile, and in-bot troubleshooting text with current behavior.
+Reviewed the current source layout, source adapters, normalization, filtering, LLM providers and prompts, SQLite persistence, Telegram handlers and delivery, configuration, tests, Docker files, dependency manifests, GitHub Actions, repository hygiene scripts, and documentation.
 
-## Validation evidence
+The requested branch name `refactor/deep-cleanup` already existed and had diverged from `main` (211 commits ahead and 2 behind at inspection time). It and the pre-existing Draft PR #1 were left untouched. Work is isolated on a new branch created from the current `main`; no force-push or history rewrite was performed.
 
-The branch-head CI run `47459392538` completed successfully for commit `1920cf63` before the final documentation-only and verification-script updates. Both Python matrix jobs passed all steps: dependency installation, Ruff, compile, pytest, repository path audit, pip-audit, Docker Compose validation, and application image build. The separate Gitleaks history scan also passed.
+## Findings addressed in this change
 
-A new CI run is required for the final branch head after the documentation and tooling changes in this PR.
+- SQLite schema initialization had no explicit version marker or additive migration path for notification delivery state.
+- SQLite exposed no application-level consistent backup operation.
+- Telegram notification selection used a process-local lock and a read-only query. Separate bot processes could claim the same pending row concurrently.
+- Telegram send failures had no durable claim/release lifecycle.
+- The Stage 2 evaluation generated a cover letter during bulk screening, then discarded it before persistence; approval generated it again.
+- LLM request handlers retried malformed structured output inconsistently and classified provider transport failure as a generic response error.
+- Source retry policy treated permanent HTTP errors such as 404 as retryable.
+- Telegram vacancy cards did not bound untrusted text fields against the Bot API message-size limit.
+- The shell verification script audited development dependencies while CI and Makefile intentionally audit runtime dependencies only.
+- README was bilingual and did not provide the requested consolidated English architecture, pipeline, cost, operations, and limitations reference.
 
-## Privacy and Git-history limitations
+## Changes in this branch
 
-- No tracked SQLite databases, SQL dumps, database backups, Telethon sessions, or private-key files were found in the reviewed reachable `main` history paths.
-- Historical versions of `.env.example` contained personalized resume/profile information. The current template is sanitized, but those historical blobs remain reachable from the base branch.
-- Gitleaks scans for secret patterns; it does not identify arbitrary personal information. Removing historical PII requires a separately coordinated Git history rewrite and force-push. This PR does not rewrite `main`.
-- Redaction is defense in depth, not complete anonymization. Arbitrary names and all personal details in free text cannot be reliably detected. Treat resumes, vacancy content, SQLite files, backups, and logs as personal data.
+- Additive SQLite migration to schema version 1. Existing rows are preserved; a database reporting a newer schema version is rejected rather than downgraded.
+- Consistent SQLite backup through the SQLite backup API. The destination must not exist, and the created file is restricted to owner-only permissions on POSIX.
+- Transactional notification leases with an expiry, attempt counter, cross-process claim protection, explicit sent finalization, and claim release after failures.
+- Telegram RetryAfter handling and bounded HTML-escaped card fields.
+- Stage 2 screening mode that requests no cover letter, bounded resume/vacancy/feedback context, structured-output retry, and explicit provider-unavailable classification.
+- Retry only transport errors and transient HTTP statuses for source adapters; permanent HTTP errors are not retried.
+- Regression tests for migration preservation, backup integrity, notification claim concurrency and recovery, Telegram failures, message bounds, hh.ru malformed responses and retry behavior, and LLM failures/context bounds.
+- English README with Mermaid architecture, synthetic vacancy example, operational sections, and a separate synthetic-only portfolio demo brief.
+- Align `scripts/verify.sh` dependency auditing with the runtime dependency audit in CI and Makefile.
 
-## Source and service constraints
+## Security and privacy notes
 
-- hh.ru is the default vacancy source. Public access depends on API availability and rate limits; OAuth client credentials are optional for supported flows.
-- Telegram channel collection is opt-in and requires Telethon API credentials plus an existing authorized session.
-- Habr Career collection is intentionally disabled. Its published API terms require application activation and OAuth 2.0, user-initiated requests, and prohibit persistent storage of information materials except narrow temporary technical caching. The current application persists vacancies in SQLite, so an automatic collector is not enabled. See the [official API terms](https://career.habr.com/info/legal/api_rules) and [API documentation](https://career.habr.com/info/api).
+- The repository was confirmed private at audit time. Repository visibility and access permissions were not changed.
+- Current `.env.example` contains placeholders only. Git and Docker ignore rules cover environment files, private keys, SQLite databases and sidecars, backups, logs, exports, and Telegram sessions.
+- The application image runs as non-root with a read-only root filesystem, all Linux capabilities dropped, and `no-new-privileges`. The Ollama image also runs as non-root. Fixed image tags, Gitleaks, and dependency auditing are retained.
+- Redaction is pattern-based defense in depth, not complete anonymization. Arbitrary names and all personal details in free text cannot be reliably detected.
+- Earlier reachable Git history contains previously committed personal resume/profile material in an old environment-template revision. The current template is sanitized, but the historical blob remains reachable. Its contents are intentionally not reproduced here. No Git history rewrite was authorized or performed.
+- Gitleaks scans Git history for credential patterns; it does not detect all personal information. If CI identifies a real credential, rotate it at its provider and revoke the old value. Historical PII removal requires a separately approved coordinated history rewrite and is outside this change.
+
+## Validation status
+
+Automated validation is pending for the final pull-request head. Do not treat local reasoning or the existence of tests as proof that the checks passed. The PR CI matrix must pass on Python 3.10 and 3.12, including Ruff, compileall, pytest, repository hygiene, pip-audit, Compose validation, Docker build, and the Gitleaks history scan.
 
 ## Remaining operational checks
 
-These checks require the operator's own credentials or deployment host and are not represented as CI successes:
+These require the operator's own credentials or deployment host:
 
-1. Run a real hh.ru → configured LLM → SQLite → private Telegram delivery smoke test.
-2. If using local Ollama, pull the configured model and verify inference through the Compose profile.
-3. Back up and restore the named data volumes on the target host before production use.
-4. Decide separately whether to coordinate removal of historical PII from the base Git history.
+1. Run a real hh.ru → selected LLM provider → SQLite → private Telegram smoke test.
+2. If using Ollama, pull the configured model and verify inference through the Compose profile.
+3. Exercise backup and restore on a separate copy of the named data volume.
+4. Review the historical PII finding and decide separately whether to authorize a coordinated Git history rewrite.
+5. Confirm the deployment's Telegram notification behavior under an ambiguous network failure. Telegram does not expose a message-send idempotency key, so delivery is at-least-once around a crash between remote acceptance and local state finalization.
 
 ## Safety constraints observed
 
-- All changes are isolated on `refactor/deep-cleanup` and proposed through a draft pull request.
 - No changes were made directly to `main`.
-- No runtime databases, Docker volumes, or user data were deleted.
-- No production dumps, credentials, or authenticated sessions were committed.
+- No force-push, Git history rewrite, repository visibility change, or permission change was performed.
+- No SQLite databases, persistent Docker volumes, user history, or configuration were deleted.
+- No production dumps, resume text, contact details, tokens, or authenticated sessions were copied into the branch or portfolio demo.

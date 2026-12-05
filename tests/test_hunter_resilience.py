@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from modules import hunter
+from modules.sources import BaseSource, Vacancy, register_source
 
 
 class _Response:
@@ -87,3 +88,48 @@ async def test_screening_stage2_bounds_context_and_skips_cover_letter(monkeypatc
     assert len(prompt) < 36_000
     assert "SCREENING MODE" in prompt
     assert len("R" * 50_000) > len(prompt)
+
+
+
+class _ProviderFailureSource(BaseSource):
+    SOURCE_KEY = "provider_failure_test"
+
+    async def fetch_vacancies(self, query, page, per_page, **extra_params):
+        return [
+            Vacancy(
+                id=f"synthetic:provider-{index}",
+                source=self.SOURCE_KEY,
+                title="Synthetic Platform Engineer",
+                employer="Example Systems",
+                url="https://example.test/jobs/provider",
+                description="Synthetic Linux infrastructure role",
+            )
+            for index in range(2)
+        ]
+
+
+register_source(_ProviderFailureSource)
+
+
+@pytest.mark.asyncio
+async def test_harvest_stops_llm_work_after_provider_becomes_unavailable(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from modules.database import Database
+
+    database = Database(tmp_path / "provider-failure.sqlite")
+    database.init()
+    monkeypatch.setattr(hunter.config, "HH_QUERIES", ["Synthetic"])
+    monkeypatch.setattr(hunter.config, "MAX_VACANCIES_PER_CYCLE", 10)
+    stage1 = AsyncMock(side_effect=hunter.LLMProviderError("synthetic outage"))
+    monkeypatch.setattr(hunter, "_stage1", stage1)
+
+    added = await hunter.harvest_all_sources(
+        database,
+        sources=["provider_failure_test"],
+    )
+
+    assert added == 0
+    assert stage1.await_count == 1
+    assert database.get_unnotified() == []
