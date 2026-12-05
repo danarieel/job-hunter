@@ -69,7 +69,7 @@ class Database:
     @staticmethod
     def _validate_id(vacancy_id: object) -> str:
         """Validate a stable vacancy identifier before it reaches SQLite."""
-        value = str(vacancy_id or "").strip()
+        value = str("" if vacancy_id is None else vacancy_id).strip()
         if not value or len(value) > 256 or any(ord(char) < 32 for char in value):
             raise ValueError("vacancy ID must be a non-empty printable string of at most 256 characters")
         return value
@@ -103,6 +103,8 @@ class Database:
                 pass
             else:
                 os.close(file_descriptor)
+        if self.path != ":memory:" and os.name == "posix":
+            os.chmod(self.path, 0o600)
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 30000")
