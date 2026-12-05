@@ -218,3 +218,21 @@ async def test_llm_failure_does_not_abort_remaining_vacancies(db):
 
     assert added == 2
     assert len(db.get_unnotified()) == 2
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_stays_open_after_late_half_open_success():
+    cb = CircuitBreaker(
+        failure_threshold=1,
+        recovery_timeout=0.01,
+        half_open_max_calls=2,
+    )
+    await cb.record_failure()
+    await asyncio.sleep(0.02)
+
+    assert await cb.can_execute() is True
+    assert await cb.can_execute() is True
+    await cb.record_failure()
+    await cb.record_success()
+
+    assert cb.state == "open"
+    assert await cb.can_execute() is False
