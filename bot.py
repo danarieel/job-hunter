@@ -545,7 +545,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
@@ -579,7 +579,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
