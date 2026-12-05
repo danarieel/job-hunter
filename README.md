@@ -235,13 +235,13 @@ python -m compileall -q src tests
 ruff check .
 python -m pytest -q
 python scripts/check_repository_hygiene.py
-pip-audit -r requirements-dev.txt
+pip-audit -r requirements.txt
 cp .env.example .env
 docker compose config --quiet
 docker build --tag job-hunter:local .
 ```
 
-`make check` выполняет компиляцию, Ruff, pytest, проверку артефактов репозитория и аудит зависимостей. Для двух последних Docker-команд нужен установленный Docker. CI дополнительно проверяет Python 3.10 и 3.12, собирает образ приложения и запускает Gitleaks по истории Git.
+`make check` выполняет компиляцию, Ruff, pytest, проверку артефактов репозитория и аудит runtime-зависимостей из `requirements.txt`. Для двух последних Docker-команд нужен установленный Docker. CI дополнительно проверяет Python 3.10 и 3.12, собирает образ приложения и запускает Gitleaks по истории Git.
 
 ### Структура проекта
 
@@ -513,13 +513,13 @@ python -m compileall -q src tests
 ruff check .
 python -m pytest -q
 python scripts/check_repository_hygiene.py
-pip-audit -r requirements-dev.txt
+pip-audit -r requirements.txt
 cp .env.example .env
 docker compose config --quiet
 docker build --tag job-hunter:local .
 ```
 
-`make check` runs compilation, Ruff, pytest, repository-artifact checks, and dependency auditing. Docker must be installed for the final two commands. CI additionally tests Python 3.10 and 3.12, builds the application image, and runs Gitleaks against Git history.
+`make check` runs compilation, Ruff, pytest, repository-artifact checks, and an audit of runtime dependencies from `requirements.txt`. Docker must be installed for the final two commands. CI additionally tests Python 3.10 and 3.12, builds the application image, and runs Gitleaks against Git history.
 
 ### Project Layout
 
