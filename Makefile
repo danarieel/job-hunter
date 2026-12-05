@@ -16,7 +16,7 @@ lint:
 	ruff check .
 
 audit:
-	pip-audit -r requirements-dev.txt
+	pip-audit -r requirements.txt
 
 hygiene:
 	python scripts/check_repository_hygiene.py

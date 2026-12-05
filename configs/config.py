@@ -7,7 +7,9 @@ from pathlib import Path
 
 def _int_env(name: str, default: int, minimum: int | None = None) -> int:
     """Parse an integer environment variable and fail with a useful name."""
-    raw_value = os.getenv(name, str(default))
+    raw_value = os.getenv(name)
+    if raw_value is None or not raw_value.strip():
+        raw_value = str(default)
     try:
         value = int(raw_value)
     except (TypeError, ValueError):
