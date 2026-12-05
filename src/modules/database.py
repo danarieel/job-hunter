@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
 """
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 VALID_STATUSES = {"new", "sent", "approved", "skipped"}
 
 
@@ -159,6 +159,14 @@ class Database:
                     "PRAGMA user_version = 2;\\n"
                     "COMMIT;"
                 )
+                version = 2
+            if version == 2:
+                conn.executescript(
+                    "BEGIN IMMEDIATE;\\n"
+                    "ALTER TABLE vacancies ADD COLUMN delivery_claim_token TEXT;\\n"
+                    "PRAGMA user_version = 3;\\n"
+                    "COMMIT;"
+                )
 
     def claim_unnotified(
         self,
@@ -183,25 +191,47 @@ class Database:
                    LIMIT ?""",
                 (expired_before, limit),
             ).fetchall()
-            if rows:
-                conn.executemany(
+            claimed_rows = []
+            for row in rows:
+                claim_token = uuid.uuid4().hex
+                cursor = conn.execute(
                     """UPDATE vacancies
-                       SET delivery_claimed_at = ?, updated_at = ?
+                       SET delivery_claimed_at = ?, delivery_claim_token = ?, updated_at = ?
                        WHERE id = ? AND status = 'new'
                          AND (delivery_claimed_at IS NULL OR delivery_claimed_at < ?)""",
-                    [(now, now, row["id"], expired_before) for row in rows],
+                    (now, claim_token, now, row["id"], expired_before),
                 )
-        return rows
+                if cursor.rowcount:
+                    claimed = conn.execute(
+                        "SELECT * FROM vacancies WHERE id = ?",
+                        (row["id"],),
+                    ).fetchone()
+                    if claimed is not None:
+                        claimed_rows.append(claimed)
+        return claimed_rows
 
-    def release_delivery_claim(self, vacancy_id: str) -> bool:
-        """Release a notification lease after a failed Telegram delivery."""
+    def release_delivery_claim(self, vacancy_id: str, claim_token: str) -> bool:
+        """Release a notification lease only when the caller still owns it."""
         vacancy_id = self._validate_id(vacancy_id)
         with self._connect() as conn:
             cursor = conn.execute(
                 """UPDATE vacancies
-                   SET delivery_claimed_at = NULL, updated_at = ?
-                   WHERE id = ? AND status = 'new'""",
-                (_now(), vacancy_id),
+                   SET delivery_claimed_at = NULL, delivery_claim_token = NULL, updated_at = ?
+                   WHERE id = ? AND status = 'new' AND delivery_claim_token = ?""",
+                (_now(), vacancy_id, claim_token),
+            )
+        return cursor.rowcount > 0
+
+    def complete_delivery(self, vacancy_id: str, claim_token: str) -> bool:
+        """Mark a notification sent only when the caller still owns its lease."""
+        vacancy_id = self._validate_id(vacancy_id)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """UPDATE vacancies
+                   SET status = 'sent', delivery_claimed_at = NULL,
+                       delivery_claim_token = NULL, updated_at = ?
+                   WHERE id = ? AND status = 'new' AND delivery_claim_token = ?""",
+                (_now(), vacancy_id, claim_token),
             )
         return cursor.rowcount > 0
 
@@ -388,7 +418,7 @@ class Database:
         with self._connect() as conn:
             cursor = conn.execute(
                 """UPDATE vacancies
-                   SET status = ?, delivery_claimed_at = NULL, updated_at = ?
+                   SET status = ?, delivery_claimed_at = NULL, delivery_claim_token = NULL, updated_at = ?
                    WHERE id = ?""",
                 (status, _now(), vacancy_id),
             )
