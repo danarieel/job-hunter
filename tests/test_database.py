@@ -188,3 +188,26 @@ def test_database_limits_are_validated(db):
         db.get_rejected(limit=0)
     with pytest.raises(ValueError):
         db.get_recent_feedback(limit=-1)
+
+
+
+def test_reject_vacancy_redacts_personal_data_from_reason(db):
+    vacancy = {
+        "id": "redacted-rejection-reason",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://hh.ru/vacancy/123",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    assert db.reject_vacancy(
+        vacancy["id"],
+        reason="manual: contact person@example.test or +1 202 555 0142",
+    ) is True
+
+    rejected = db.get_rejected()
+    assert len(rejected) == 1
+    assert "person@example.test" not in rejected[0]["reason"]
+    assert "+1 202 555 0142" not in rejected[0]["reason"]
+    assert "[REDACTED]" in rejected[0]["reason"]
