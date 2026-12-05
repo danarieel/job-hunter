@@ -36,6 +36,10 @@ SENSITIVE_KEYS = {
     "telegram_bot_token",
     "openrouter_api_key",
     "hh_access_token",
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "secret_access_key",
+    "api_secret",
 }
 
 PII_KEYS = {
@@ -55,6 +59,10 @@ PII_KEYS = {
     "user_id",
     "telegram_id",
     "username",
+    "ip_address",
+    "client_ip",
+    "remote_addr",
+    "postal_code",
 }
 
 _KEY_NORMALIZER = re.compile(r"[^a-z0-9]")
@@ -64,11 +72,17 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)\b(?:authorization|proxy-authorization|api[-_]?key|x-api-key)\s*[:=]\s*[^\s,;}]+"),
     re.compile(
         r"(?i)\b(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|"
-        r"api[-_]?key|password|passwd|secret|token)\s*[:=]\s*[^\s,;}]+"
+        r"api[-_]?key|api[-_]?secret|aws[-_]?access[-_]?key[-_]?id|aws[-_]?secret[-_]?access[-_]?key|"
+        r"secret[-_]?access[-_]?key|password|passwd|secret|token|key)\s*[:=]\s*[^\s,;}]+"
     ),
     re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"(?i)https?://[^\s/@:]+:[^\s/@]+@"),
     re.compile(
