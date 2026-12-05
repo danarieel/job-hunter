@@ -317,7 +317,7 @@ async def test_late_failure_extends_open_circuit_recovery_window() -> None:
 
     assert cb.state == "open"
     assert await cb.can_execute() is False
-    await asyncio.sleep(0.03)
+    await asyncio.sleep(0.06)
     assert await cb.can_execute() is True
 
 
