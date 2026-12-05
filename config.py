@@ -23,6 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
 MODEL_STAGE1 = os.getenv("MODEL_STAGE1", "qwen3.5:9b")
 MODEL_STAGE2 = os.getenv("MODEL_STAGE2", "qwen3.5:9b")
+OLLAMA_TIMEOUT = _int_env("OLLAMA_TIMEOUT", 300, minimum=1)
 
 # Database
 DB_PATH = os.getenv("DB_PATH", "job_hunter.sqlite")
