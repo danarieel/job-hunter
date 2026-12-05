@@ -25,6 +25,14 @@ def test_hygiene_scan_rejects_environment_secrets_and_runtime_artifacts() -> Non
         "backups/prod.dump.gz",
         "sessions/telegram.session",
         "secrets/id_ed25519",
+        ".envrc",
+        ".secrets",
+        ".aws/credentials",
+        ".sessions/telegram.session",
+        "exports/prod.sql",
+        "credentials.json",
+        "service-account-prod.json",
+        "data/export.secret",
     ]
 
     assert all(hygiene.is_sensitive_path(path) for path in paths)
