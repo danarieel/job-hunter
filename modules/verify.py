@@ -350,39 +350,48 @@ async def check_hunter_stage2_mock(report: VerificationReport) -> CheckResult:
 
 @timed_check("harvest_pipeline_mock")
 async def check_harvest_pipeline_mock(report: VerificationReport) -> CheckResult:
+    """Exercise the harvest pipeline with synthetic API fixtures and a temp DB."""
     from unittest.mock import AsyncMock, patch
-    db_path = Path(config.DB_PATH).with_suffix(".verify_harvest.sqlite")
-    if db_path.exists():
-        db_path.unlink()
+
+    fake_vacancies = [
+        {
+            "id": "verify-hh-1",
+            "source": "hh",
+            "title": "Synthetic DevOps Engineer",
+            "employer": "Synthetic TestCorp",
+            "url": "https://example.test/jobs/verify-hh-1",
+            "description": "Linux, Docker, Python",
+        }
+    ]
     try:
-        db = Database(str(db_path))
-        db.init()
+        with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
+            db = Database(str(Path(temp_dir) / "harvest.sqlite"))
+            db.init()
+            with (
+                patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=fake_vacancies)),
+                patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])),
+                patch("modules.hunter._stage1", new=AsyncMock(return_value=True)),
+                patch(
+                    "modules.hunter._stage2",
+                    new=AsyncMock(return_value={
+                        "score": 7,
+                        "verdict": "Synthetic test verdict",
+                        "cover_letter": "Synthetic test cover letter",
+                    }),
+                ),
+                patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="Synthetic resume")),
+            ):
+                added = await hunter.harvest(db)
 
-        with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=[])), \
-             patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])), \
-             patch("modules.hunter._stage1", new=AsyncMock(return_value=True)), \
-             patch("modules.hunter._stage2", new=AsyncMock(return_value={
-                 "score": 7,
-                 "verdict": "Test verdict",
-                 "cover_letter": "Test cover letter"
-             })), \
-             patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="Test resume")):
-
-            added = await hunter.harvest(db)
-            assert added >= 1, f"Expected at least 1 added, got {added}"
-
+            assert added == 1, f"Expected one added vacancy, got {added}"
             unnotified = db.get_unnotified()
-            assert len(unnotified) == added
-            for v in unnotified:
-                assert v["score"] == 7
-                assert v["verdict"] == "Test verdict"
+            assert len(unnotified) == 1
+            assert unnotified[0]["score"] == 7
+            assert unnotified[0]["verdict"] == "Synthetic test verdict"
 
-        db_path.unlink()
-        return CheckResult("harvest_pipeline_mock", True, f"Full harvest pipeline works, added {added} vacancies")
-    except Exception as e:
-        if db_path.exists():
-            db_path.unlink()
-        return CheckResult("harvest_pipeline_mock", False, f"Harvest pipeline failed: {e}")
+        return CheckResult("harvest_pipeline_mock", True, "Mocked harvest pipeline works")
+    except Exception as exc:
+        return CheckResult("harvest_pipeline_mock", False, f"Harvest pipeline failed: {exc}")
 
 
 # ============================================================
