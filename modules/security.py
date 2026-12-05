@@ -81,6 +81,9 @@ def _normalise_key(key: Any) -> str:
     return _KEY_NORMALIZER.sub("", str(key).casefold())
 
 
+_NORMALISED_SENSITIVE_KEYS = {_normalise_key(key) for key in SENSITIVE_KEYS | PII_KEYS}
+
+
 def _mask_phone(match: re.Match[str]) -> str:
     """Mask a phone-like sequence only when it contains 9 to 15 digits."""
     digits = re.sub(r"\D", "", match.group(0))
