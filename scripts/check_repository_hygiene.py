@@ -1,4 +1,5 @@
 """Fail when private runtime data is tracked in the repository or its history."""
+
 from __future__ import annotations
 
 import re
