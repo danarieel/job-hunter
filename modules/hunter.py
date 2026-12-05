@@ -12,23 +12,12 @@ import json
 import logging
 import random
 import re
-import time
 
 import httpx
 
-try:
-    from telethon import TelegramClient
-    TELETHON_AVAILABLE = True
-except Exception:
-    TelegramClient = None
-    TELETHON_AVAILABLE = False
-
 import config
 from modules import security
-from modules import sources as _sources  # noqa: F401  (registers hh, habr, telegram, etc.)
-from modules.sources import habr as _habr_source  # noqa: F401
-from modules.sources import hh as _hh_source  # noqa: F401
-from modules.sources import telegram as _telegram_source  # noqa: F401
+from modules import sources as _sources  # noqa: F401  (registers all source adapters)
 
 log = logging.getLogger(__name__)
 
@@ -41,73 +30,6 @@ STOP_WORDS = [
     "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
     "оператор", "кассир", "курьер", "охранник", "бухгалтер",
 ]
-
-HH_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept": "application/json",
-}
-
-_HH_TOKEN = ""
-_HH_EXPIRES_AT = 0.0
-
-
-async def _get_hh_token(force_refresh: bool = False) -> str:
-    """Return a valid hh.ru access token.
-    
-    Priority:
-      1. HH_ACCESS_TOKEN from env (used even if expiry flag is 0/unknown)
-      2. OAuth client_credentials flow (refreshes token if client creds are set)
-    
-    Falls back gracefully: if OAuth is temporarily blocked (DDoS-Guard), use
-    whatever token we already have in env rather than crashing.
-    """
-    global _HH_TOKEN, _HH_EXPIRES_AT
-    now = time.time()
-
-    # 1. Env token is always acceptable if present (unless forced refresh)
-    env_token = config.HH_ACCESS_TOKEN or ""
-    if env_token and not force_refresh:
-        _HH_TOKEN = env_token
-        return env_token
-
-    # 2. Try OAuth client credentials to obtain a fresh token
-    if config.HH_CLIENT_ID and config.HH_CLIENT_SECRET:
-        try:
-            async with httpx.AsyncClient() as tc:
-                r = await tc.post(
-                    "https://hh.ru/oauth/token",
-                    data={
-                        "grant_type": "client_credentials",
-                        "client_id": config.HH_CLIENT_ID,
-                        "client_secret": config.HH_CLIENT_SECRET,
-                    },
-                    headers={"Content-Type": "application/x-www-form-urlencoded"},
-                    timeout=20,
-                )
-                r.raise_for_status()
-                data = r.json()
-                _HH_TOKEN = data.get("access_token", "")
-                _HH_EXPIRES_AT = now + int(data.get("expires_in", 3600))
-                return _HH_TOKEN
-        except Exception as e:
-            log.warning("hh.ru OAuth temporarily unavailable: %s", security.mask_text(str(e)))
-            # Fall through: return empty (no token)
-            return ""
-
-    return env_token  # may be empty
-
-
-async def _hh_headers(force_refresh: bool = False) -> dict:
-    """Build hh.ru headers including OAuth Bearer token if available."""
-    headers = dict(HH_HEADERS)
-    token = await _get_hh_token(force_refresh=force_refresh)
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
-
 
 async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: str, **kwargs):
     """Execute request with exponential backoff (3 attempts)."""
@@ -223,62 +145,6 @@ async def _ollama(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dic
                 raise LLMResponseError("Ollama request failed or returned invalid JSON") from exc
             await asyncio.sleep(2)
     raise LLMResponseError("Ollama request failed")
-
-
-async def fetch_hh(client: httpx.AsyncClient | None = None) -> list[dict]:
-    """Fetch vacancies from hh.ru for all queries/pages. Returns list of raw dicts.
-    If config.HH_PROXY is set (residential proxy), hh.ru calls go through it — this
-    can bypass DDoS-Guard blocks that come from datacenter/VPN IPs."""
-    out: list[dict] = []
-    proxy = getattr(config, "HH_PROXY", None) or None
-    hh_client = httpx.AsyncClient(proxy=proxy, timeout=30) if proxy else httpx.AsyncClient(timeout=30)
-    try:
-        token_headers = await _hh_headers()
-        force_refresh = False
-        for query in config.HH_QUERIES:
-            for page in range(config.HH_MAX_PAGES):
-                params = {
-                    "text": query.strip(),
-                    "experience": config.HH_EXPERIENCE,
-                    "schedule": config.HH_SCHEDULE,
-                    "per_page": config.HH_PER_PAGE,
-                    "page": page,
-                    "area": 113,  # Russia
-                }
-                for attempt in range(3):
-                    try:
-                        r = await hh_client.get(config.HH_API, params=params, headers=token_headers, timeout=30)
-                        if r.status_code == 401 and "Bearer" not in token_headers:
-                            force_refresh = True
-                            token_headers = await _hh_headers(force_refresh=force_refresh)
-                            continue
-                        r.raise_for_status()
-                        break
-                    except httpx.HTTPError as e:
-                        if attempt == 2:
-                            log.warning("hh.ru request failed after retries: %s", security.mask_text(str(e)))
-                            return out
-                        await asyncio.sleep(2 ** attempt)
-
-                items = r.json().get("items", [])
-                if not items:
-                    break
-
-                for it in items:
-                    snippet = it.get("snippet") or {}
-                    desc = snippet.get("requirement") or snippet.get("responsibility") or ""
-                    out.append({
-                        "id": str(it["id"]),
-                        "source": "hh",
-                        "title": it.get("name", ""),
-                        "employer": (it.get("employer") or {}).get("name", ""),
-                        "url": it.get("alternate_url", ""),
-                        "description": desc,
-                    })
-                await asyncio.sleep(0.2)  # be polite
-    finally:
-        await hh_client.aclose()
-    return out
 
 
 async def _fetch_resume_text(url: str) -> str:
@@ -589,47 +455,6 @@ def generate_synthetic_vacancies(
                 "description": tpl["description"].format(query=query),
             })
     rng.shuffle(out)
-    return out
-
-
-async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: int = 30) -> list[dict]:
-    """Read public Telegram channels via Telethon (requires auth credentials)."""
-    if not config.USE_TELEGRAM_CHANNELS:
-        return []
-    if not TELETHON_AVAILABLE:
-        log.warning("Telegram channels requested but telethon is not installed")
-        return []
-    if not config.TELEGRAM_API_ID or not config.TELEGRAM_API_HASH:
-        log.warning("Telegram channels enabled but API_ID/API_HASH are missing; skipping")
-        return []
-
-    tg_client = TelegramClient(
-        str(config.PROJECT_ROOT / ".tg_session"),
-        config.TELEGRAM_API_ID,
-        config.TELEGRAM_API_HASH,
-    )
-    await tg_client.start(phone=lambda: config.TELEGRAM_PHONE)
-    out: list[dict] = []
-    try:
-        for ch in channels:
-            try:
-                async for msg in tg_client.iter_messages(ch, limit=limit):
-                    text = msg.message or ""
-                    if not text:
-                        continue
-                    url = f"https://t.me/{ch}/{msg.id}"
-                    out.append({
-                        "id": f"tg_{ch}_{msg.id}",
-                        "source": "telegram",
-                        "title": text.split("\n")[0][:120],
-                        "employer": ch,
-                        "url": url,
-                        "description": text,
-                    })
-            except Exception as e:
-                log.warning("Failed to read channel %s: %s", ch, security.mask_text(str(e)))
-    finally:
-        await tg_client.disconnect()
     return out
 
 
