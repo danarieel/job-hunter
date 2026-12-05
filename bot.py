@@ -5,9 +5,9 @@ import asyncio
 import logging
 import sys
 from html import escape as html_escape
-from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 
