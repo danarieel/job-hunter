@@ -846,7 +846,8 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await q.message.edit_text(
                 "🐛 <b>Решение проблем</b>\n\n"
                 "• <b>TelegramConflictError</b> — запущено несколько копий. "
-                "<code>pkill -9 -f main.py</code>, затем одна копия.\n\n"
+                "Остановите лишний процесс через Ctrl+C или выполните "
+                "<code>docker compose restart bot</code>. Оставьте один экземпляр."\n\n"
                 "• <b>Карточки не приходят</b> — проверьте <code>TELEGRAM_CHAT_ID</code>, "
                 "нажмите /start.\n\n"
                 "• <b>Таймауты</b> — задайте <code>TELEGRAM_PROXY</code>.\n\n"
