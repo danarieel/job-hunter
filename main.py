@@ -36,8 +36,12 @@ log = logging.getLogger("main")
 def _parse_interval() -> int:
     """Read HARVEST_INTERVAL env var, default 900 (15 min)."""
     try:
-        return int(config.HARVEST_INTERVAL or "900")
+        interval = int(config.HARVEST_INTERVAL or "900")
     except (ValueError, TypeError):
+        log.warning("Invalid HARVEST_INTERVAL; using 900 seconds")
+        return 900
+    if interval <= 0:
+        log.warning("HARVEST_INTERVAL must be positive; using 900 seconds")
         return 900
 
 
