@@ -1,5 +1,7 @@
 # Job Hunter
 
+## Description
+
 An adapter-based job discovery and recommendation pipeline for infrastructure, platform engineering, SRE, and operations roles. Job Hunter collects vacancies, filters obvious mismatches, evaluates relevant roles with a configurable LLM provider, stores decisions in SQLite, and delivers shortlisted vacancies to one authorized private Telegram chat.
 
 The repository is private. The portfolio demonstration described in [docs/portfolio-demo.md](docs/portfolio-demo.md) uses synthetic data only and is intended to be recreated separately without publishing this repository or copying operational data.
