@@ -16,6 +16,9 @@ MODEL_STAGE2 = os.getenv("MODEL_STAGE2", "qwen3.5:9b")
 # ── Database ────────────────────────────────────────────────────
 DB_PATH_RAW = Path(os.getenv("DB_PATH", "job_hunter.sqlite")).expanduser()
 DB_PATH = str(DB_PATH_RAW if DB_PATH_RAW.is_absolute() else (PROJECT_ROOT / DB_PATH_RAW).resolve())
+TELEGRAM_SESSION_PATH = os.getenv(
+    "TELEGRAM_SESSION_PATH", str(Path(DB_PATH).parent / ".tg_session")
+)
 
 # ── hh.ru API ───────────────────────────────────────────────────
 HH_API = os.getenv("HH_API", "https://api.hh.ru/vacancies")
