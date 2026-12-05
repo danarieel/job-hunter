@@ -230,13 +230,8 @@ def _format_card(v: dict) -> str:
         link_label = "Ссылка"
         src_badge = ""
 
-    try:
-        score = _score_value(v.get("score"))
+    score = _score_value(v.get("score"))
     if score is None:
-        score = "—"
-        if not 0 <= score <= 10:
-            score = "—"
-    except (TypeError, ValueError):
         score = "—"
 
     if isinstance(score, int) and score >= 9:
