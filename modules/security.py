@@ -93,7 +93,7 @@ _SECRET_PATTERNS = (
 _EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _PII_LABEL_PATTERNS = (
     re.compile(r"(?i)\b(?:full\s+name|first\s+name|last\s+name|name|фио|имя|фамилия)\s*[:=]\s*[^,\n;|]+"),
-    re.compile(r"(?i)\b(?:home\s+address|residential\s+address|домашний\s+адрес|адрес)\s*[:=]\s*[^,\n;|]+"),
+    re.compile(r"(?i)\b(?:home\s+address|residential\s+address|mailing\s+address|address|домашний\s+адрес|адрес)\s*[:=]\s*[^\n;|]+"),
     re.compile(r"(?i)\b(?:date\s+of\s+birth|birth\s+date|dob|дата\s+рождения)\s*[:=]\s*[^,\n;|]+"),
 )
 _PHONE_PATTERN = re.compile(
