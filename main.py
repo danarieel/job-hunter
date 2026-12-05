@@ -43,6 +43,7 @@ def _parse_interval() -> int:
     if interval <= 0:
         log.warning("HARVEST_INTERVAL must be positive; using 900 seconds")
         return 900
+    return interval
 
 
 async def _one_harvest(db: Database, sources: list[str] | None = None) -> int:
