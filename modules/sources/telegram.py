@@ -74,9 +74,9 @@ class TelegramSource(BaseSource):
             return []
 
         tg_client = TelegramClient(self.session, self.api_id, self.api_hash)
-        await tg_client.start(phone=lambda: self.phone)
         out = []
         try:
+            await tg_client.start(phone=lambda: self.phone)
             for ch in wanted:
                 try:
                     entity = await tg_client.get_entity(ch)
