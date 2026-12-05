@@ -9,10 +9,10 @@ from pathlib import PurePosixPath
 
 _SENSITIVE_SUFFIX = re.compile(
     r"(?i)(?:\.(?:sqlite3?|db)(?:[-.].*)?|"
-    r"\.(?:dump(?:\.gz)?|backup|bak|session(?:[-.].*)?|pem|key|p12|pfx)|"
-    r"\.sql\.gz)$"
+    r"\.(?:dump(?:\.gz)?|backup|bak|session(?:[-.].*)?|pem|key|p12|pfx|secret|token)|"
+    r"\.sql(?:\.gz)?$"
 )
-_SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519"}
+_SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519", "credentials.json"}
 
 
 def is_sensitive_path(path: str) -> bool:
@@ -24,11 +24,13 @@ def is_sensitive_path(path: str) -> bool:
 
     if normalized == ".env.example":
         return False
-    if basename == ".env" or basename.startswith(".env."):
+    if basename == ".env" or basename.startswith(".env.") or basename == ".envrc":
         return True
-    if basename.startswith(".tg_session"):
+    if basename == ".secrets" or basename.startswith(".tg_session"):
         return True
-    if basename in _SENSITIVE_BASENAMES:
+    if basename in _SENSITIVE_BASENAMES or basename.startswith("service-account"):
+        return True
+    if any(part in {".aws", ".ssh", ".sessions", "dumps", "backups", "exports"} for part in PurePosixPath(normalized).parts):
         return True
     return _SENSITIVE_SUFFIX.search(basename) is not None
 
