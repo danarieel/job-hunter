@@ -20,7 +20,6 @@ The default collector is hh.ru. Habr Career and Telegram channel collection are 
 
 - Source adapters with rate limiting, retries, and a circuit breaker
 - OAuth token refresh for hh.ru when client credentials are configured
-- Explicit-only Habr Career collection
 - Opt-in Telegram channel collection using an existing authorized session
 - Two-stage LLM evaluation with strict JSON validation
 - Deferral of vacancies when an LLM provider is unavailable
@@ -91,7 +90,6 @@ OpenRouter is selected by default. If `USE_OPENROUTER=true` and the API key is m
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Telethon API credentials |
 | `TELEGRAM_SESSION_PATH` | Path to an already-authorized Telethon session |
 | `TG_CHANNELS` | Comma-separated public channel usernames |
-| `HABR_API`, `HABR_API_TOKEN` | Activated Habr Career API base URL and access token |
 
 Copy `.env.example` to `.env` and replace placeholders locally. Never commit `.env`, real resume data, API credentials, Telegram session files, SQLite databases, or database backups.
 
