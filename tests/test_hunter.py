@@ -78,19 +78,16 @@ async def test_stage2_returns_parsed():
 
 
 @pytest.mark.asyncio
-async def test_harvest_returns_zero_when_hh_empty(db):
-    """When fetch_hh returns empty and synthetic fallback is disabled, harvest returns 0."""
-    with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=[])), \
-         patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])), \
-         patch("modules.hunter._stage1", new=AsyncMock(return_value=True)), \
-         patch("modules.hunter._stage2", new=AsyncMock(return_value={
-             "score": 8,
-             "verdict": "ok",
-             "cover_letter": "letter"
-         })), \
-         patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="resume")):
+async def test_harvest_uses_registered_source_pipeline(db):
+    """The compatibility entry point must not bypass authenticated source adapters."""
+    with patch(
+        "modules.hunter.harvest_all_sources",
+        new=AsyncMock(return_value=0),
+    ) as harvest_sources:
         added = await hunter.harvest(db)
-        assert added == 0  # synthetic fallback disabled
+    assert added == 0
+    harvest_sources.assert_awaited_once_with(db, ["all"])
+
 
 def test_detect_vacancy_language_cyrillic() -> None:
     """Cyrillic vacancy text -> 'ru' (cover letter must be written in Russian)."""
