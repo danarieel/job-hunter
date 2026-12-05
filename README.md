@@ -18,7 +18,7 @@ An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vaca
 
 ### How it works
 
-1. **Collection** — `modules/sources/` contains pluggable adapters. HH.ru uses its API and requires valid access; Habr Career requires an activated OAuth application and `HABR_ACCESS_TOKEN`; Telegram collection is opt-in and requires Telethon credentials. An unavailable source is skipped, never replaced with fake jobs.
+1. **Collection** — `modules/sources/` contains pluggable adapters. HH.ru uses its API and requires valid access; Habr Career is an explicit one-shot integration only: it requires an activated OAuth application, `HABR_ACCESS_TOKEN`, and the API base URL from the [official documentation](https://career.habr.com/info/api); Telegram collection is opt-in and requires Telethon credentials. An unavailable source is skipped, never replaced with fake jobs.
 2. **Deduplication** — `database.py` stores vacancy IDs in SQLite, so no duplicate ever reaches you.
 3. **Two‑stage filtering** —
    * **Stage 1 (fast)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
