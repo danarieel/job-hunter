@@ -315,6 +315,7 @@ class Database:
     def reject_vacancy(self, vacancy_id: str, reason: str) -> bool:
         """Atomically move an active vacancy to the rejected table."""
         vacancy_id = self._validate_id(vacancy_id)
+        safe_reason = mask_text(str(reason or "").strip())[:2000] or "unspecified"
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
@@ -342,7 +343,7 @@ class Database:
                     row["score"],
                     row["verdict"],
                     row["cover_letter"] or "",
-                    reason,
+                    safe_reason,
                     _now(),
                 ),
             )
