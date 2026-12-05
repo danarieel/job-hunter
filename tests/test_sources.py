@@ -224,7 +224,6 @@ def test_hh_parser_tolerates_malformed_optional_fields() -> None:
 @pytest.mark.asyncio
 async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
     import config
-
     from modules.sources import get_source
 
     monkeypatch.setattr(config, "HH_ACCESS_TOKEN", "synthetic-token")
