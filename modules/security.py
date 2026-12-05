@@ -99,6 +99,9 @@ _PII_LABEL_PATTERNS = (
 _PHONE_PATTERN = re.compile(
     r"(?i)(?:\b(?:phone|mobile|tel|telephone|телефон|мобильный)\s*[:=]?\s*|\+)"
     r"\s*\+?\d[\d().\s-]{7,}\d"
+    r"|(?<!\w)(?:\(\d{2,4}\)\s*\d{3}[\s.-]\d{2}[\s.-]\d{2}"
+    r"|\d{3}[-.]\d{3}[-.]\d{4}"
+    r"|8[\s.-]\d{3}[\s.-]\d{3}[\s.-]\d{2}[\s.-]\d{2})(?!\w)"
 )
 
 
