@@ -427,3 +427,44 @@ def test_notification_claims_are_atomic_across_database_instances(db, tmp_path):
 
     assert sum(len(claim) for claim in claims) == 1
     second_db.close()
+
+
+def test_legacy_schema_migration_keeps_existing_rows(tmp_path):
+    import sqlite3
+
+    from modules.database import SCHEMA
+
+    database_path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(database_path) as connection:
+        connection.executescript(SCHEMA)
+        connection.execute(
+            """INSERT INTO vacancies
+               (id, source, title, employer, url, description, score, verdict,
+                cover_letter, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "legacy-record",
+                "hh",
+                "Legacy SRE",
+                "Synthetic Corp",
+                "https://example.test/jobs/legacy",
+                "",
+                8,
+                "legacy",
+                "",
+                "new",
+                "2026-01-01T00:00:00+00:00",
+                "2026-01-01T00:00:00+00:00",
+            ),
+        )
+        connection.execute("PRAGMA user_version = 1")
+
+    database = Database(database_path)
+    try:
+        database.init()
+        assert database.is_seen("legacy-record") is True
+        assert database.get_vacancy_by_id("legacy-record")["title"] == "Legacy SRE"
+        with sqlite3.connect(database_path) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+    finally:
+        database.close()
