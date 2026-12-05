@@ -20,7 +20,11 @@ log = logging.getLogger(__name__)
 
 
 class LLMResponseError(RuntimeError):
-    """Raised when an LLM provider fails or returns an invalid response."""
+    """Raised when an LLM provider returns an invalid response."""
+
+
+class LLMProviderError(LLMResponseError):
+    """Raised when the selected LLM provider is unavailable."""
 
 
 STOP_WORDS = [
@@ -42,11 +46,21 @@ def _build_prompt(stage: int, payload: dict) -> str:
     return f"{system}\n\nВХОДНЫЕ ДАННЫЕ:\n{json.dumps(payload, ensure_ascii=False)}"
 
 
+def _retryable_provider_error(exc: Exception) -> bool:
+    """Retry transport failures and transient HTTP statuses, not permanent 4xx errors."""
+    if isinstance(exc, httpx.RequestError):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status in {408, 425, 429} or status >= 500
+    return True
+
+
 async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
     """Call the configured provider and require a valid JSON object response."""
     if config.USE_OPENROUTER:
         if not config.OPENROUTER_API_KEY:
-            raise LLMResponseError("OpenRouter API key is not configured")
+            raise LLMProviderError("OpenRouter API key is not configured")
         return await _openrouter(client, prompt, stage)
     return await _ollama(client, prompt, stage)
 
@@ -86,11 +100,23 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
             if not isinstance(result, dict):
                 raise LLMResponseError("OpenRouter response content is not a JSON object")
             return result
-        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError, TypeError) as exc:
-            if attempt == 1:
-                log.warning("OpenRouter request or response failed: %s", security.mask_text(str(exc)))
-                raise LLMResponseError("OpenRouter request failed or returned invalid JSON") from exc
-            await asyncio.sleep(2)
+        except (
+            httpx.RequestError,
+            httpx.HTTPStatusError,
+            json.JSONDecodeError,
+            KeyError,
+            TypeError,
+            LLMResponseError,
+        ) as exc:
+            if attempt == 1 or not _retryable_provider_error(exc):
+                log.warning(
+                    "OpenRouter request or response failed: %s",
+                    security.mask_text(str(exc)),
+                )
+                if isinstance(exc, (httpx.RequestError, httpx.HTTPStatusError)):
+                    raise LLMProviderError("OpenRouter is unavailable") from exc
+                raise LLMResponseError("OpenRouter returned invalid structured output") from exc
+            await asyncio.sleep(2 ** attempt)
     raise LLMResponseError("OpenRouter request failed")
 
 
@@ -118,11 +144,23 @@ async def _ollama(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dic
             if not isinstance(result, dict):
                 raise LLMResponseError("Ollama response content is not a JSON object")
             return result
-        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError, TypeError) as exc:
-            if attempt == 1:
-                log.warning("Ollama request or response failed: %s", security.mask_text(str(exc)))
-                raise LLMResponseError("Ollama request failed or returned invalid JSON") from exc
-            await asyncio.sleep(2)
+        except (
+            httpx.RequestError,
+            httpx.HTTPStatusError,
+            json.JSONDecodeError,
+            KeyError,
+            TypeError,
+            LLMResponseError,
+        ) as exc:
+            if attempt == 1 or not _retryable_provider_error(exc):
+                log.warning(
+                    "Ollama request or response failed: %s",
+                    security.mask_text(str(exc)),
+                )
+                if isinstance(exc, (httpx.RequestError, httpx.HTTPStatusError)):
+                    raise LLMProviderError("Ollama is unavailable") from exc
+                raise LLMResponseError("Ollama returned invalid structured output") from exc
+            await asyncio.sleep(2 ** attempt)
     raise LLMResponseError("Ollama request failed")
 
 
@@ -178,7 +216,9 @@ async def _fetch_resume_text(url: str) -> str:
 
 async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
     """Fast pre-filter: stop words followed by a strict LLM relevance result."""
-    text = f"{vacancy.get('title', '')} {vacancy.get('description', '')}".lower()
+    title = str(vacancy.get("title") or "")[:300]
+    description = str(vacancy.get("description") or "")[:6000]
+    text = f"{title} {description}".lower()
     if any(word in text for word in STOP_WORDS):
         return False
 
@@ -187,9 +227,9 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
         _build_prompt(
             1,
             {
-                "title": vacancy.get("title", ""),
-                "employer": vacancy.get("employer", ""),
-                "description": vacancy.get("description", ""),
+                "title": str(vacancy.get("title") or "")[:300],
+                "employer": str(vacancy.get("employer") or "")[:300],
+                "description": str(vacancy.get("description") or "")[:6000],
             },
         ),
         stage=1,
@@ -203,7 +243,10 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
 def _detect_vacancy_language(vacancy: dict) -> str:
     """Detect the language of the vacancy text: Cyrillic -> 'ru', otherwise 'en'."""
     text = " ".join(
-        str(v or "") for v in (vacancy.get("title"), vacancy.get("description"))
+        (
+            str(vacancy.get("title") or "")[:300],
+            str(vacancy.get("description") or "")[:6_000],
+        )
     ).lower()
     if not text.strip():
         return "ru"
@@ -219,29 +262,50 @@ async def _stage2(
     vacancy: dict,
     resume: str | None = None,
     feedback: list[str] | None = None,
+    generate_cover_letter: bool = True,
 ) -> dict:
     """Deep evaluation: score + verdict + cover letter. Injects user feedback as in-context learning.
 
-    The cover letter is always written in the language of the vacancy itself
+    When requested, the cover letter is written in the language of the vacancy itself
     (detected from title/description). The prompt receives the maximum context
     available (title, employer, full description, url, salary/stack metadata)
     plus instructions to ignore employer "trap" phrases that reveal whether the
     candidate already read the posting.
     """
     vacancy_lang = _detect_vacancy_language(vacancy)
+    resume_text = resume if resume is not None else config.RESUME_TEXT
     payload = {
-        "resume": resume if resume is not None else config.RESUME_TEXT,
-        "title": vacancy.get("title") or "",
-        "employer": vacancy.get("employer") or "",
-        "description": vacancy.get("description") or "",
-        "url": vacancy.get("url") or "",
+        "resume": str(resume_text or "")[:12_000],
+        "title": str(vacancy.get("title") or "")[:300],
+        "employer": str(vacancy.get("employer") or "")[:300],
+        "description": str(vacancy.get("description") or "")[:12_000],
+        "url": str(vacancy.get("url") or "")[:1_000],
         "language": vacancy_lang,
     }
-    for key in ("salary_min", "salary_max", "currency", "location", "remote", "experience", "skills"):
-        if key in vacancy and vacancy.get(key) is not None:
-            payload[key] = vacancy[key]
+    for key in (
+        "salary_min",
+        "salary_max",
+        "currency",
+        "location",
+        "remote",
+        "experience",
+        "skills",
+    ):
+        value = vacancy.get(key)
+        if value is None:
+            continue
+        if key == "skills":
+            if isinstance(value, (list, tuple)):
+                payload[key] = [str(skill)[:100] for skill in value[:30]]
+            else:
+                payload[key] = str(value)[:2_000]
+        elif key in {"salary_min", "salary_max"} and isinstance(value, (int, float)):
+            payload[key] = value
+        elif key == "remote" and isinstance(value, bool):
+            payload[key] = value
+        else:
+            payload[key] = str(value)[:500]
     prompt = _build_prompt(2, payload)
-
     lang_word = "русском" if vacancy_lang == "ru" else "английском"
     prompt += (
         f"\n\nЯЗЫК ОБЪЕКТА: сопроводительное письмо (и вердикт) должно быть полностью "
@@ -255,15 +319,25 @@ async def _stage2(
         "если только они сами по себе не свидетельствуют о реальном соответствии."
     )
     if feedback:
-        fb_lines = "\n".join(f"- {c}" for c in feedback)
+        fb_lines = "\n".join(
+            f"- {str(comment)[:500]}" for comment in feedback[:5]
+        )
         prompt += (
             f"\n\nУЧЁТ ОТЗЫВОВ ПОЛЬЗОВАТЕЛЯ: пользователь отклонил похожие вакансии."
             f" При оценке этого кандидата используй эти замечания для коррекции решения."
             f" Отклики пользователя: {fb_lines}"
         )
+    if not generate_cover_letter:
+        prompt += (
+            "\n\nSCREENING MODE: assess relevance and score only. "
+            "Return an empty string for cover_letter; do not draft an application letter. "
+            "This instruction overrides all general cover-letter guidance above."
+        )
     data = await _llm(client, prompt, stage=2)
     score_value = data.get("score")
-    if isinstance(score_value, bool):
+    if isinstance(score_value, bool) or not isinstance(score_value, (int, str)):
+        raise LLMResponseError("Stage 2 response contains an invalid score")
+    if isinstance(score_value, str) and not re.fullmatch(r"\d+", score_value.strip()):
         raise LLMResponseError("Stage 2 response contains an invalid score")
     try:
         score = int(score_value)
@@ -274,7 +348,7 @@ async def _stage2(
 
     verdict = data.get("verdict")
     cover_letter = data.get("cover_letter", "")
-    if not isinstance(verdict, str) or not isinstance(cover_letter, str):
+    if not isinstance(verdict, str) or not verdict.strip() or not isinstance(cover_letter, str):
         raise LLMResponseError("Stage 2 response contains invalid text fields")
     return {
         "score": score,
@@ -311,11 +385,12 @@ async def harvest_all_sources(db, sources=None):
 
     total_added = 0
     processed = 0
+    llm_provider_available = True
     async with httpx.AsyncClient() as client:
         resume_text = await _fetch_resume_text(config.RESUME_URL) if config.RESUME_URL else config.RESUME_TEXT
         feedback = db.get_recent_feedback(limit=5) if db is not None else None
         for key in selected:
-            if processed >= config.MAX_VACANCIES_PER_CYCLE:
+            if not llm_provider_available or processed >= config.MAX_VACANCIES_PER_CYCLE:
                 break
             try:
                 source_kwargs = {"proxy": config.HH_PROXY} if key == "hh" and config.HH_PROXY else {}
@@ -324,9 +399,13 @@ async def harvest_all_sources(db, sources=None):
                 page_count = config.HH_MAX_PAGES if key == "hh" else 1
                 async with source:
                     for query in queries:
+                        if not llm_provider_available:
+                            break
                         if processed >= config.MAX_VACANCIES_PER_CYCLE:
                             break
                         for page in range(page_count):
+                            if not llm_provider_available:
+                                break
                             remaining = config.MAX_VACANCIES_PER_CYCLE - processed
                             if remaining <= 0:
                                 break
@@ -374,8 +453,16 @@ async def harvest_all_sources(db, sources=None):
                                         vacancy_data,
                                         resume_text,
                                         feedback=feedback,
+                                        generate_cover_letter=False,
                                     )
                                     score = enriched["score"]
+                                except LLMProviderError as exc:
+                                    llm_provider_available = False
+                                    log.warning(
+                                        "LLM provider unavailable; deferring remaining vacancies: %s",
+                                        security.mask_text(str(exc)),
+                                    )
+                                    break
                                 except (LLMResponseError, ValueError, TypeError) as exc:
                                     log.warning(
                                         "Deferring vacancy %s after invalid LLM response: %s",
@@ -399,6 +486,8 @@ async def harvest_all_sources(db, sources=None):
                     key,
                     security.mask_text(str(exc)),
                 )
+            if not llm_provider_available:
+                break
 
     log.info(
         "harvest_all_sources: processed %d vacancies and added %d across %d sources",

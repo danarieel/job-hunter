@@ -5,7 +5,7 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Union
 
@@ -24,9 +24,11 @@ CREATE TABLE IF NOT EXISTS vacancies (
     score          INTEGER,
     verdict        TEXT,
     cover_letter  TEXT,
-    status         TEXT NOT NULL DEFAULT 'new',  -- new | sent | approved | skipped
+    status         TEXT NOT NULL DEFAULT 'new',  -- new | sending | sent | approved | skipped
     created_at     TEXT NOT NULL,
-    updated_at     TEXT NOT NULL
+    updated_at     TEXT NOT NULL,
+    notification_claimed_at TEXT,
+    notification_attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_status ON vacancies(status);
 CREATE TABLE IF NOT EXISTS rejected_vacancies (
@@ -56,7 +58,7 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
 """
 
-VALID_STATUSES = {"new", "sent", "approved", "skipped"}
+VALID_STATUSES = {"new", "sending", "sent", "approved", "skipped"}
 
 
 def _now() -> str:
@@ -136,9 +138,62 @@ class Database:
 
     # ── public API ────────────────────────────────────────────────
     def init(self) -> None:
+        """Create the schema and apply additive, data-preserving migrations."""
         with self._connect() as conn:
+            current_version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if current_version > 1:
+                raise RuntimeError(
+                    f"Database schema version {current_version} is newer than this application"
+                )
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.executescript(SCHEMA)
+            conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(vacancies)").fetchall()
+            }
+            if "notification_claimed_at" not in columns:
+                conn.execute(
+                    "ALTER TABLE vacancies ADD COLUMN notification_claimed_at TEXT"
+                )
+            if "notification_attempts" not in columns:
+                conn.execute(
+                    "ALTER TABLE vacancies ADD COLUMN notification_attempts "
+                    "INTEGER NOT NULL DEFAULT 0"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_vacancy_notification "
+                "ON vacancies(status, notification_claimed_at)"
+            )
+            conn.execute("PRAGMA user_version = 1")
+
+    def backup(self, destination: PathLike) -> Path:
+        """Create a consistent, non-overwriting SQLite backup with private permissions."""
+        destination_path = Path(destination).expanduser()
+        if not self._is_memory and destination_path.resolve() == Path(self.path).resolve():
+            raise ValueError("backup destination must differ from the database path")
+        destination_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            descriptor = os.open(
+                destination_path,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o600,
+            )
+        except FileExistsError:
+            raise FileExistsError("backup destination already exists") from None
+        os.close(descriptor)
+        try:
+            with sqlite3.connect(self.path, timeout=30, uri=self._uri) as source:
+                with sqlite3.connect(str(destination_path), timeout=30) as target:
+                    source.backup(target)
+                    integrity = target.execute("PRAGMA integrity_check").fetchone()[0]
+                    if integrity != "ok":
+                        raise sqlite3.DatabaseError("SQLite backup integrity check failed")
+            if os.name == "posix":
+                os.chmod(destination_path, 0o600)
+            return destination_path
+        except Exception:
+            destination_path.unlink(missing_ok=True)
+            raise
 
     def is_seen(self, vacancy_id: str) -> bool:
         """Return whether an ID exists in either active or rejected vacancies."""
@@ -268,6 +323,82 @@ class Database:
                 (limit,),
             ).fetchall()
 
+    def claim_unnotified(
+        self,
+        limit: int = 20,
+        lease_seconds: int = 300,
+    ) -> list[sqlite3.Row]:
+        """Atomically lease pending notifications across concurrent bot processes."""
+        limit = self._validate_limit(limit, maximum=100)
+        if (
+            isinstance(lease_seconds, bool)
+            or not isinstance(lease_seconds, (int, float))
+            or lease_seconds <= 0
+        ):
+            raise ValueError("lease_seconds must be a positive number")
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        stale_before = (now_dt - timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """UPDATE vacancies
+                   SET status = 'new', notification_claimed_at = NULL
+                   WHERE status = 'sending'
+                     AND (notification_claimed_at IS NULL OR notification_claimed_at < ?)""",
+                (stale_before,),
+            )
+            rows = conn.execute(
+                """SELECT id FROM vacancies
+                   WHERE status = 'new'
+                   ORDER BY score DESC, created_at ASC
+                   LIMIT ?""",
+                (limit,),
+            ).fetchall()
+            vacancy_ids = [row["id"] for row in rows]
+            if not vacancy_ids:
+                return []
+            placeholders = ",".join("?" for _ in vacancy_ids)
+            conn.execute(
+                f"""UPDATE vacancies
+                    SET status = 'sending', notification_claimed_at = ?,
+                        notification_attempts = notification_attempts + 1,
+                        updated_at = ?
+                    WHERE status = 'new' AND id IN ({placeholders})""",
+                (now, now, *vacancy_ids),
+            )
+            return conn.execute(
+                f"""SELECT * FROM vacancies
+                    WHERE status = 'sending' AND notification_claimed_at = ?
+                      AND id IN ({placeholders})
+                    ORDER BY score DESC, created_at ASC""",
+                (now, *vacancy_ids),
+            ).fetchall()
+
+    def mark_notification_sent(self, vacancy_id: str) -> bool:
+        """Finalize a claimed notification after Telegram accepts the message."""
+        vacancy_id = self._validate_id(vacancy_id)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """UPDATE vacancies
+                   SET status = 'sent', notification_claimed_at = NULL, updated_at = ?
+                   WHERE id = ? AND status = 'sending'""",
+                (_now(), vacancy_id),
+            )
+            return cursor.rowcount > 0
+
+    def release_notification_claim(self, vacancy_id: str) -> bool:
+        """Release a failed delivery claim so a later cycle can retry it."""
+        vacancy_id = self._validate_id(vacancy_id)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """UPDATE vacancies
+                   SET status = 'new', notification_claimed_at = NULL, updated_at = ?
+                   WHERE id = ? AND status = 'sending'""",
+                (_now(), vacancy_id),
+            )
+            return cursor.rowcount > 0
+
     def get_vacancy_by_id(self, vacancy_id: str):
         """Fetch a single vacancy row by id (used for on-demand cover letter generation)."""
         with self._connect() as conn:
@@ -290,7 +421,9 @@ class Database:
             raise ValueError(f"Invalid status: {status}")
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE vacancies SET status = ?, updated_at = ? WHERE id = ?",
+                """UPDATE vacancies
+                   SET status = ?, notification_claimed_at = NULL, updated_at = ?
+                   WHERE id = ?""",
                 (status, _now(), vacancy_id),
             )
             return cursor.rowcount > 0

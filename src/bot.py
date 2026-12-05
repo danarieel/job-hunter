@@ -15,6 +15,7 @@ if __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, types
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -49,6 +50,19 @@ def _filter_by_source(rows: list, source: str) -> list[dict]:
 def _esc(value: object) -> str:
     """Escape untrusted values for Telegram HTML parse mode."""
     return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def _esc_limited(value: object, max_length: int) -> str:
+    """Escape and bound a Telegram text fragment without cutting an HTML entity."""
+    escaped = _esc(value)
+    if len(escaped) <= max_length:
+        return escaped
+    prefix = escaped[:max_length]
+    ampersand = prefix.rfind("&")
+    semicolon = prefix.rfind(";")
+    if ampersand > semicolon:
+        prefix = prefix[:ampersand]
+    return prefix + "…"
 
 
 def _safe_url(value: object, source: str) -> str:
@@ -232,6 +246,9 @@ def _format_card(v: dict) -> str:
         link_label = "Ссылка"
         src_badge = ""
 
+    if isinstance(url, str) and len(_esc(url)) > 700:
+        url = ""
+
     score = _score_value(v.get("score"))
     if score is None:
         score = "—"
@@ -246,15 +263,19 @@ def _format_card(v: dict) -> str:
         score_emoji = "🔴"
 
     lines = [
-        f"<b>{_esc(v.get('title', ''))}</b> {src_badge}",
-        f"🏢 {_esc(v.get('employer', ''))}",
+        f"<b>{_esc_limited(v.get('title', ''), 250)}</b> {src_badge}",
+        f"🏢 {_esc_limited(v.get('employer', ''), 150)}",
         f"{score_emoji} <b>Оценка:</b> {score}/10",
-        f"💬 <b>Вердикт:</b> {_esc(v.get('verdict') or '—')}",
+        f"💬 <b>Вердикт:</b> {_esc_limited(v.get('verdict') or '—', 700)}",
         "",
     ]
     if url:
         lines.append(f'<a href="{_esc(url)}">{_esc(link_label)}</a>')
-    lines.extend(["", "📝 <b>Сопроводительное письмо:</b>", _esc(v.get("cover_letter") or "—")])
+    lines.extend([
+        "",
+        "📝 <b>Сопроводительное письмо:</b>",
+        _esc_limited(v.get("cover_letter") or "—", 1_000),
+    ])
     return "\n".join(lines)
 
 
@@ -986,22 +1007,38 @@ async def send_pending_cards() -> int:
     if not db or not bot_instance or not config.TELEGRAM_CHAT_ID:
         return 0
     async with _send_lock:
-        rows = db.get_unnotified()
+        rows = db.claim_unnotified()
         sent = 0
         for row in rows:
+            vacancy_id = str(row["id"])
             try:
-                await bot_instance.send_message(
-                    chat_id=config.TELEGRAM_CHAT_ID,
-                    text=_format_card(dict(row)),
-                    parse_mode="HTML",
-                    reply_markup=_vacancy_keyboard(str(row["id"])),
-                )
-                db.set_status(str(row["id"]), "sent")
+                for attempt in range(2):
+                    try:
+                        await bot_instance.send_message(
+                            chat_id=config.TELEGRAM_CHAT_ID,
+                            text=_format_card(dict(row)),
+                            parse_mode="HTML",
+                            reply_markup=_vacancy_keyboard(vacancy_id),
+                        )
+                        break
+                    except TelegramRetryAfter as exc:
+                        if attempt == 1:
+                            raise
+                        retry_after = float(exc.retry_after)
+                        if retry_after >= 240:
+                            raise
+                        await asyncio.sleep(retry_after)
+                if not db.mark_notification_sent(vacancy_id):
+                    log.error(
+                        "Telegram accepted card %s but its delivery state could not be finalized",
+                        mask_text(vacancy_id),
+                    )
                 sent += 1
             except Exception as exc:
+                db.release_notification_claim(vacancy_id)
                 log.warning(
                     "Failed to send card %s: %s",
-                    _esc(row["id"]),
+                    mask_text(vacancy_id),
                     mask_text(str(exc)),
                 )
         return sent
