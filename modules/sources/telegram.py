@@ -47,7 +47,7 @@ class TelegramSource(BaseSource):
         self.api_id = api_id or config.TELEGRAM_API_ID
         self.api_hash = api_hash or config.TELEGRAM_API_HASH
         self.phone = phone or config.TELEGRAM_PHONE
-        self.session = session or str(config.PROJECT_ROOT / ".tg_session")
+        self.session = session or config.TELEGRAM_SESSION_PATH
 
     async def fetch_vacancies(
         self,
