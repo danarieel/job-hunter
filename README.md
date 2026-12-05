@@ -135,7 +135,7 @@ OpenRouter выбран по умолчанию. Если `USE_OPENROUTER=true`,
 | `RESUME_TEXT` | Текст резюме для контекста оценки | Не задан |
 | `RESUME_URL` | Публичная HTTPS-страница резюме | Не задан |
 | `USE_TELEGRAM_CHANNELS` | Включение сбора из Telegram-каналов | `false` |
-| `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | API-реквизиты Telethon | Не заданы |
+| `TELEGRAM_API_ID` | Числовой API ID Telethon | `0` (не задан) |\n| `TELEGRAM_API_HASH` | API hash Telethon | Не задан |
 | `TELEGRAM_SESSION_PATH` | Путь к уже авторизованной сессии Telethon | `.sessions/telegram` |
 | `TG_CHANNELS` | Username публичных каналов через запятую, без `@` | Список из `.env.example` |
 
@@ -413,7 +413,7 @@ Copy `.env.example` to `.env` and change values only in the local file. Variable
 | `RESUME_TEXT` | Resume text supplied as evaluation context | Not set |
 | `RESUME_URL` | Public HTTPS resume page | Not set |
 | `USE_TELEGRAM_CHANNELS` | Enable Telegram channel collection | `false` |
-| `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Telethon API credentials | Not set |
+| `TELEGRAM_API_ID` | Numeric Telethon API ID | `0` (unset) |\n| `TELEGRAM_API_HASH` | Telethon API hash | Not set |
 | `TELEGRAM_SESSION_PATH` | Path to an existing authorized Telethon session | `.sessions/telegram` |
 | `TG_CHANNELS` | Comma-separated public channel usernames, without `@` | List in `.env.example` |
 
