@@ -127,3 +127,64 @@ def test_concurrent_duplicate_inserts_are_atomic(db):
     assert results.count(True) == 1
     assert results.count(False) == 15
     assert len(db.get_unnotified()) == 1
+
+
+
+def test_database_expands_home_path_and_creates_private_file(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    db = Database("~/private/job_hunter.sqlite")
+    db.init()
+
+    database_path = Path(db.path)
+    assert database_path == tmp_path / "private" / "job_hunter.sqlite"
+    assert database_path.exists()
+    if os.name == "posix":
+        assert database_path.stat().st_mode & 0o077 == 0
+
+
+def test_database_rejects_empty_or_control_character_ids(db):
+    import pytest
+
+    with pytest.raises(ValueError):
+        db.add_vacancy({"id": ""})
+    with pytest.raises(ValueError):
+        db.add_rejected({"id": "bad\nid"}, reason="stage1")
+
+
+def test_set_status_reports_missing_vacancies(db):
+    vacancy = {
+        "id": "status-check",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/status",
+    }
+
+    assert db.set_status("missing-id", "sent") is False
+    assert db.add_vacancy(vacancy) is True
+    assert db.set_status("status-check", "sent") is True
+
+
+def test_feedback_is_redacted_before_persistence(db):
+    db.add_feedback(
+        "feedback-redaction",
+        "Contact: person@example.test; phone +1 (202) 555-0142",
+    )
+
+    feedback = db.get_recent_feedback()
+
+    assert len(feedback) == 1
+    assert "person@example.test" not in feedback[0]
+    assert "+1 (202) 555-0142" not in feedback[0]
+
+
+def test_database_limits_are_validated(db):
+    import pytest
+
+    with pytest.raises(ValueError):
+        db.get_rejected(limit=0)
+    with pytest.raises(ValueError):
+        db.get_recent_feedback(limit=-1)
