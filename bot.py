@@ -21,6 +21,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 import config
 from modules import hunter
 from modules.database import Database
+from modules.security import mask_text
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,7 @@ pending_reject_comment: dict[int, str] = {}
 
 # current source mode for filtering (global default; can be overridden per user)
 current_source_mode: str = "all"
+_send_lock = asyncio.Lock()
 SOURCE_MODES = {"all": "Все", "hh": "HH", "telegram": "Telegram", "synthetic": "Синтетика"}
 
 def _filter_by_source(rows: list, source: str) -> list[dict]:
@@ -261,7 +263,7 @@ async def _generate_cover_letter(vacancy: dict) -> str:
             result = await hunter._stage2(client, vacancy, resume=hunter.config.RESUME_TEXT)
         return (result or {}).get("cover_letter") or ""
     except Exception as e:
-        log.warning("Cover letter generation failed: %s", e)
+        log.warning("Cover letter generation failed: %s", mask_text(str(e)))
         return ""
 
 
@@ -282,7 +284,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         await m.answer(
             "<b>Job Hunter — команды</b>\n\n"
             "Основное:\n"
-            "/start — приветствие и сохранение чата\n"
+            "/start — приветствие\n"
             "/help — это сообщение\n"
             "/status — текущие вакансии (с учётом фильтра)\n"
             "/stats — статистика базы\n"
@@ -324,9 +326,9 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             score = r["score"]
             verdict = _esc(r["verdict"] or "—")
             cl = _esc(_short(r["cover_letter"] or "", 160))
-            url = _esc(r["url"] or "")
+            url = _esc(_safe_url(r["url"], r.get("source", "")))
             src = r.get("source", "")
-            src_badge = f" [{src}]" if src else ""
+            src_badge = f" [{_esc(src)}]" if src else ""
             text += (
                 f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score})"
                 f"\n  ID: {vid}"
@@ -360,7 +362,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await m.answer("База данных не инициализирована.")
             return
         db.set_status(parts[1], "approved")
-        await m.answer(f"Вакансия {parts[1]} → <b>approved</b>", parse_mode="HTML")
+        await m.answer(f"Вакансия {_esc(parts[1])} → <b>approved</b>", parse_mode="HTML")
         # Generate personalised cover letter on approval (deep eval on demand)
         vac = db.get_vacancy_by_id(parts[1]) if hasattr(db, "get_vacancy_by_id") else None
         if vac is not None:
@@ -382,7 +384,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await m.answer("База данных не инициализирована.")
             return
         db.set_status(parts[1], "skipped")
-        await m.answer(f"Вакансия {parts[1]} → <b>skipped</b>", parse_mode="HTML")
+        await m.answer(f"Вакансия {_esc(parts[1])} → <b>skipped</b>", parse_mode="HTML")
 
     @dispatcher.message(Command("menu"))
     async def cmd_menu(m: types.Message):
@@ -416,7 +418,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
         text = f"🔍 <b>Найдено по запросу «{_esc(q)}»:</b>"
         for r in found[:10]:
-            url = _esc(r.get("url") or "")
+            url = _esc(_safe_url(r.get("url"), r.get("source", "")))
             text += (
                 f"\n\n• <b>{_esc(r['title'])}</b> [{r.get('source', '')}] — {_esc(r['employer'])}\n"
                 f"  score={r['score']} · ID: <code>{_esc(str(r['id']))}</code>"
@@ -851,7 +853,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     parse_mode="HTML",
                 )
             except Exception as e:
-                log.warning("Failed to deliver cover letter %s: %s", vid, e)
+                log.warning("Failed to deliver cover letter %s: %s", _esc(vid), mask_text(str(e)))
 
     @dispatcher.callback_query(F.data.startswith("skip:"))
     async def on_skip(q: types.CallbackQuery):
@@ -936,29 +938,33 @@ async def _ai_chat(m: types.Message) -> None:
         rows = _filter_by_source(rows, current_source_mode)
         rows = rows[:10]
         answer = await hunter.chat_answer(client, question, [dict(r) for r in rows])
-    await m.answer(f"💬 {answer}", parse_mode="HTML")
+    await m.answer(f"💬 {_esc(answer)}", parse_mode="HTML")
 
 
 async def send_pending_cards() -> int:
-    """Send all 'new' vacancies to the saved chat_id (fallback to config.TELEGRAM_CHAT_ID)."""
-    if not db or not bot_instance:
+    """Send pending vacancies to the configured private owner chat."""
+    if not db or not bot_instance or not config.TELEGRAM_CHAT_ID:
         return 0
-    target = db.get_setting("chat_id") or config.TELEGRAM_CHAT_ID
-    rows = db.get_unnotified()
-    sent = 0
-    for r in rows:
-        try:
-            await bot_instance.send_message(
-                chat_id=target,
-                text=_format_card(dict(r)),
-                parse_mode="HTML",
-                reply_markup=_vacancy_keyboard(r["id"]),
-            )
-            db.set_status(str(r["id"]), "sent")
-            sent += 1
-        except Exception as e:
-            log.warning("Failed to send card %s: %s", r["id"], e)
-    return sent
+    async with _send_lock:
+        rows = db.get_unnotified()
+        sent = 0
+        for row in rows:
+            try:
+                await bot_instance.send_message(
+                    chat_id=config.TELEGRAM_CHAT_ID,
+                    text=_format_card(dict(row)),
+                    parse_mode="HTML",
+                    reply_markup=_vacancy_keyboard(str(row["id"])),
+                )
+                db.set_status(str(row["id"]), "sent")
+                sent += 1
+            except Exception as exc:
+                log.warning(
+                    "Failed to send card %s: %s",
+                    _esc(row["id"]),
+                    mask_text(str(exc)),
+                )
+        return sent
 
 
 async def _manual_harvest(chat_id: int) -> None:
@@ -969,11 +975,11 @@ async def _manual_harvest(chat_id: int) -> None:
         added = await hunter.harvest(db)
         sent = await send_pending_cards()
     except Exception as e:
-        log.exception("Manual harvest failed: %s", e)
+        log.error("Manual harvest failed: %s", mask_text(str(e)))
         try:
             await bot_instance.send_message(
                 chat_id=chat_id,
-                text=f"❌ Ошибка сбора: {e}",
+                text=f"❌ Ошибка сбора: {_esc(mask_text(str(e)))}",
                 parse_mode="HTML",
             )
             return
