@@ -87,52 +87,88 @@ class RateLimiter:
 
 
 class CircuitBreaker:
-    """Prevents hammering a failing source."""
+    """Prevent requests to a failing source and limit half-open probes."""
 
-    def __init__(self, failure_threshold: int = 5, recovery_timeout: float = 60.0, half_open_max_calls: int = 3):
+    def __init__(
+        self,
+        failure_threshold: int = 5,
+        recovery_timeout: float = 60.0,
+        half_open_max_calls: int = 3,
+    ):
+        if failure_threshold < 1:
+            raise ValueError("failure_threshold must be at least one")
+        if recovery_timeout <= 0:
+            raise ValueError("recovery_timeout must be greater than zero")
+        if half_open_max_calls < 1:
+            raise ValueError("half_open_max_calls must be at least one")
         self.failure_threshold = failure_threshold
         self.recovery_timeout = recovery_timeout
         self.half_open_max_calls = half_open_max_calls
         self._failures = 0
-        self._last_failure = None
+        self._last_failure: float | None = None
         self._state = "closed"
         self._half_open_calls = 0
+        self._half_open_successes = 0
         self._lock = asyncio.Lock()
 
     @property
     def state(self) -> str:
-        if self._state == "open":
-            if self._last_failure and time.monotonic() - self._last_failure >= self.recovery_timeout:
-                self._state = "half-open"
-                self._half_open_calls = 0
+        if (
+            self._state == "open"
+            and self._last_failure is not None
+            and time.monotonic() - self._last_failure >= self.recovery_timeout
+        ):
+            return "half-open"
         return self._state
 
     async def record_success(self) -> None:
         async with self._lock:
             if self._state == "half-open":
-                self._half_open_calls += 1
-                if self._half_open_calls >= self.half_open_max_calls:
+                self._half_open_successes += 1
+                if self._half_open_successes >= self.half_open_max_calls:
                     self._state = "closed"
                     self._failures = 0
                     self._half_open_calls = 0
+                    self._half_open_successes = 0
+                    self._last_failure = None
                     log.info("Circuit breaker CLOSED")
             else:
                 self._failures = 0
+                self._last_failure = None
 
     async def record_failure(self) -> None:
         async with self._lock:
-            self._failures += 1
             self._last_failure = time.monotonic()
             if self._state == "half-open":
                 self._state = "open"
                 self._half_open_calls = 0
+                self._half_open_successes = 0
                 log.warning("Circuit breaker OPEN (half-open failure)")
-            elif self._failures >= self.failure_threshold:
+                return
+
+            self._failures += 1
+            if self._failures >= self.failure_threshold:
                 self._state = "open"
-                log.warning(f"Circuit breaker OPEN after {self._failures} failures")
+                log.warning("Circuit breaker OPEN after %d failures", self._failures)
 
     async def can_execute(self) -> bool:
-        return self.state != "open"
+        async with self._lock:
+            if self._state == "open":
+                if (
+                    self._last_failure is None
+                    or time.monotonic() - self._last_failure < self.recovery_timeout
+                ):
+                    return False
+                self._state = "half-open"
+                self._half_open_calls = 0
+                self._half_open_successes = 0
+
+            if self._state == "half-open":
+                if self._half_open_calls >= self.half_open_max_calls:
+                    return False
+                self._half_open_calls += 1
+
+            return True
 
 
 class BaseSource(abc.ABC):
