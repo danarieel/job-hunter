@@ -8,16 +8,16 @@ from pathlib import PurePosixPath
 
 
 _SENSITIVE_SUFFIX = re.compile(
-    r"(?i)(?:\\.(?:sqlite3?|db)(?:[-.].*)?|"
-    r"\\.(?:dump(?:\\.gz)?|backup|bak|session(?:-journal)?|pem|key|p12|pfx)|"
-    r"\\.sql\\.gz)$"
+    r"(?i)(?:\.(?:sqlite3?|db)(?:[-.].*)?|"
+    r"\.(?:dump(?:\.gz)?|backup|bak|session(?:-journal)?|pem|key|p12|pfx)|"
+    r"\.sql\.gz)$"
 )
 _SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519"}
 
 
 def is_sensitive_path(path: str) -> bool:
     """Return whether a repository path looks like private runtime data."""
-    normalized = path.replace("\\\\", "/")
+    normalized = path.replace("\\", "/")
     if normalized.startswith("./"):
         normalized = normalized[2:]
     basename = PurePosixPath(normalized).name.casefold()
@@ -36,7 +36,7 @@ def is_sensitive_path(path: str) -> bool:
 def _git_paths(command: list[str]) -> list[str]:
     """Return NUL-delimited paths emitted by Git."""
     result = subprocess.run(command, check=True, capture_output=True)
-    return [item.decode("utf-8", errors="replace") for item in result.stdout.split(b"\\0") if item]
+    return [item.decode("utf-8", errors="replace") for item in result.stdout.split(b"\0") if item]
 
 
 def find_sensitive_paths() -> list[str]:
