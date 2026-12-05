@@ -93,6 +93,7 @@ Provider requests use bounded retries for transient failures. Permanent HTTP err
 - Per-cycle vacancy, page, and page-size limits bound work.
 - Provider retries are limited. An unavailable provider stops further LLM work for the current cycle.
 - Model selection and pricing remain operator-controlled. Review current provider pricing before enabling cloud inference.
+- Exact token usage and provider spend are not persisted. Context caps and stage gating bound expected usage, but there is no per-vacancy cost ledger.
 
 ## Database
 

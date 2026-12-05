@@ -47,6 +47,7 @@ The requested branch name `refactor/deep-cleanup` already existed and had diverg
 ## Remaining limitations
 
 - Docker Compose has no service healthchecks. The restart policy handles process exit but does not prove Telegram or LLM provider readiness.
+- Provider token usage and exact inference spend are not persisted; cost controls are input budgets and staged evaluation, not a usage ledger.
 - SQLite remains a single-host persistence layer; multi-host operation needs a server database and durable queue.
 - Telegram message delivery is at-least-once around ambiguous failures because the Bot API does not expose a send idempotency key.
 
