@@ -204,16 +204,6 @@ job-hunter/
 │   ├── __init__.py
 │   ├── main.py
 │   ├── bot.py
-├── Dockerfile
-├── Dockerfile-ollama
-├── docker-compose.yml
-├── pyproject.toml
-├── requirements.txt
-├── requirements-dev.txt
-├── .env.example
-├── .github/workflows/ci.yml
-├── docs/
-│   └── deep-cleanup-audit-plan.md
 │   └── modules/
 │       ├── database.py
 │       ├── hunter.py
@@ -227,12 +217,21 @@ job-hunter/
 ├── scripts/
 │   ├── check_repository_hygiene.py
 │   └── verify.sh
-└── tests/
-    ├── test_bot.py
-    ├── test_database.py
-    ├── test_hunter.py
-    ├── test_security.py
-    └── test_sources.py
+├── tests/
+│   ├── test_bot.py
+│   ├── test_database.py
+│   ├── test_hunter.py
+│   ├── test_main.py
+│   ├── test_repository_hygiene.py
+│   ├── test_security.py
+│   └── test_sources.py
+├── Dockerfile
+├── Dockerfile-ollama
+├── docker-compose.yml
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
+└── .env.example
 ```
 
 ## License
