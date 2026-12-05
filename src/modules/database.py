@@ -136,9 +136,105 @@ class Database:
 
     # ── public API ────────────────────────────────────────────────
     def init(self) -> None:
+        """Create or migrate the database without dropping existing records."""
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.executescript(SCHEMA)
+            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if version > 2:
+                raise RuntimeError(
+                    f"Database schema version {version} is newer than supported version 2"
+                )
+            if version == 0:
+                conn.executescript(
+                    "BEGIN IMMEDIATE;\\n"
+                    + SCHEMA
+                    + "\\nPRAGMA user_version = 1;\\nCOMMIT;"
+                )
+                version = 1
+            if version == 1:
+                conn.executescript(
+                    "BEGIN IMMEDIATE;\\n"
+                    "ALTER TABLE vacancies ADD COLUMN delivery_claimed_at TEXT;\\n"
+                    "PRAGMA user_version = 2;\\n"
+                    "COMMIT;"
+                )
+
+    def claim_unnotified(
+        self,
+        limit: int = 20,
+        lease_seconds: int = 300,
+    ) -> list[sqlite3.Row]:
+        """Atomically lease pending notifications across concurrent bot processes."""
+        limit = self._validate_limit(limit, maximum=100)
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 1:
+            raise ValueError("lease_seconds must be a positive integer")
+
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expired_before = (now_dt - __import__("datetime").timedelta(seconds=lease_seconds)).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                """SELECT * FROM vacancies
+                   WHERE status = 'new'
+                     AND (delivery_claimed_at IS NULL OR delivery_claimed_at < ?)
+                   ORDER BY score DESC
+                   LIMIT ?""",
+                (expired_before, limit),
+            ).fetchall()
+            if rows:
+                conn.executemany(
+                    """UPDATE vacancies
+                       SET delivery_claimed_at = ?, updated_at = ?
+                       WHERE id = ? AND status = 'new'
+                         AND (delivery_claimed_at IS NULL OR delivery_claimed_at < ?)""",
+                    [(now, now, row["id"], expired_before) for row in rows],
+                )
+        return rows
+
+    def release_delivery_claim(self, vacancy_id: str) -> bool:
+        """Release a notification lease after a failed Telegram delivery."""
+        vacancy_id = self._validate_id(vacancy_id)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """UPDATE vacancies
+                   SET delivery_claimed_at = NULL, updated_at = ?
+                   WHERE id = ? AND status = 'new'""",
+                (_now(), vacancy_id),
+            )
+        return cursor.rowcount > 0
+
+    def backup_to(self, destination: PathLike) -> Path:
+        """Create a consistent, non-overwriting SQLite backup and verify its integrity."""
+        backup_path = Path(destination).expanduser().resolve()
+        source_path = None if self._is_memory else Path(self.path).resolve()
+        if source_path is not None and backup_path == source_path:
+            raise ValueError("backup destination must differ from the database path")
+        backup_path.parent.mkdir(parents=True, exist_ok=True)
+
+        file_descriptor = os.open(
+            backup_path,
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+            0o600,
+        )
+        os.close(file_descriptor)
+        source = sqlite3.connect(self.path, uri=self._uri, timeout=30)
+        target = sqlite3.connect(str(backup_path), timeout=30)
+        try:
+            source.backup(target)
+            result = target.execute("PRAGMA integrity_check").fetchone()
+            if result is None or result[0] != "ok":
+                raise sqlite3.DatabaseError("SQLite backup integrity check failed")
+        except Exception:
+            target.close()
+            source.close()
+            backup_path.unlink(missing_ok=True)
+            raise
+        target.close()
+        source.close()
+        if os.name == "posix":
+            os.chmod(backup_path, 0o600)
+        return backup_path
 
     def is_seen(self, vacancy_id: str) -> bool:
         """Return whether an ID exists in either active or rejected vacancies."""
@@ -290,7 +386,9 @@ class Database:
             raise ValueError(f"Invalid status: {status}")
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE vacancies SET status = ?, updated_at = ? WHERE id = ?",
+                """UPDATE vacancies
+                   SET status = ?, delivery_claimed_at = NULL, updated_at = ?
+                   WHERE id = ?""",
                 (status, _now(), vacancy_id),
             )
             return cursor.rowcount > 0
