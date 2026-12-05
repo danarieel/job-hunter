@@ -88,7 +88,7 @@ async def _get_hh_token(force_refresh: bool = False) -> str:
                 _HH_EXPIRES_AT = now + int(data.get("expires_in", 3600))
                 return _HH_TOKEN
         except Exception as e:
-            log.warning("hh.ru OAuth temporarily unavailable: %s", e)
+            log.warning("hh.ru OAuth temporarily unavailable: %s", security.mask_text(str(e)))
             # Fall through: return empty (no token)
             return ""
 
@@ -117,7 +117,7 @@ async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: 
             if i + 1 == attempts:
                 raise
             wait = backoff * (2 ** i)
-            log.warning("Request error %s, retry in %.1fs: %s", e, wait)
+            log.warning("Request error %s, retry in %.1fs: %s", security.mask_text(str(e)), wait)
             await asyncio.sleep(wait)
     return None  # unreachable
 
@@ -172,7 +172,7 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
             return json.loads(raw)
         except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError) as e:
             if attempt == 1:
-                log.warning("OpenRouter call failed: %s", e)
+                log.warning("OpenRouter call failed: %s", security.mask_text(str(e)))
                 return {}
             await asyncio.sleep(2)
 
@@ -197,7 +197,7 @@ async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
             return json.loads(raw)
         except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError) as e:
             if attempt == 1:
-                log.warning("Ollama call failed: %s", e)
+                log.warning("Ollama call failed: %s", security.mask_text(str(e)))
                 return {}
             await asyncio.sleep(2)
 
@@ -233,7 +233,7 @@ async def fetch_hh(client: httpx.AsyncClient | None = None) -> list[dict]:
                         break
                     except httpx.HTTPError as e:
                         if attempt == 2:
-                            log.warning("hh.ru request failed after retries: %s", e)
+                            log.warning("hh.ru request failed after retries: %s", security.mask_text(str(e)))
                             return out
                         await asyncio.sleep(2 ** attempt)
 
@@ -269,7 +269,7 @@ async def _fetch_resume_text(url: str) -> str:
         clean = re.sub(r"\s+", " ", clean).strip()
         return clean
     except Exception as e:
-        log.warning("Failed to fetch resume %s: %s", url, e)
+        log.warning("Failed to fetch resume %s: %s", security.mask_text(url), security.mask_text(str(e)))
         return config.RESUME_TEXT
 
 
@@ -458,7 +458,7 @@ async def harvest_all_sources(db, sources=None):
                         try:
                             vacancies = await source.search(query=query, page=0, per_page=50)
                         except Exception as e:
-                            log.warning("Source %s query %r failed: %s", key, query, e)
+                            log.warning("Source %s query %r failed: %s", key, query, security.mask_text(str(e)))
                             continue
                         for vac in vacancies:
                             if db.is_seen(vac.id):
@@ -481,7 +481,7 @@ async def harvest_all_sources(db, sources=None):
                             if db.add_vacancy(v):
                                 total_added += 1
             except Exception as e:
-                log.warning("Failed to harvest source %s: %s", key, e)
+                log.warning("Failed to harvest source %s: %s", key, security.mask_text(str(e)))
 
     log.info("harvest_all_sources: added %d new vacancies across %d sources", total_added, len(selected))
     return total_added
@@ -602,7 +602,7 @@ async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: 
                         "description": text,
                     })
             except Exception as e:
-                log.warning("Failed to read channel %s: %s", ch, e)
+                log.warning("Failed to read channel %s: %s", ch, security.mask_text(str(e)))
     finally:
         await tg_client.disconnect()
     return out
