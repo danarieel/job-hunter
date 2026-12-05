@@ -88,4 +88,4 @@ TELEGRAM_SESSION_PATH = os.getenv("TELEGRAM_SESSION_PATH", str(PROJECT_ROOT / ".
 
 # Prompt files
 STAGE1_PROMPT_PATH = PROJECT_ROOT / "src" / "modules" / "prompts" / "stage1_9b.md"
-STAGE2_PROMPT_PATH = PROJECT_ROOT / "modules" / "prompts" / "stage2_9b.md"
+STAGE2_PROMPT_PATH = PROJECT_ROOT / "src" / "modules" / "prompts" / "stage2_9b.md"
