@@ -6,6 +6,8 @@ import json
 import logging
 import random
 import re
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 
@@ -28,10 +30,18 @@ STOP_WORDS = [
     "оператор", "кассир", "курьер", "охранник", "бухгалтер",
 ]
 
-async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: str, **kwargs):
-    """Execute request with exponential backoff (3 attempts)."""
-    attempts = kwargs.pop('retries', 3)
-    backoff = kwargs.pop('backoff', 1.5)
+
+async def _request_with_retry(
+    client: httpx.AsyncClient,
+    method: Callable[..., Awaitable[httpx.Response]],
+    url: str,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Execute an HTTP request with bounded exponential backoff."""
+    attempts = kwargs.pop("retries", 3)
+    backoff = kwargs.pop("backoff", 1.5)
+    if attempts < 1:
+        raise ValueError("retries must be at least one")
     for i in range(attempts):
         try:
             resp = await method(url, **kwargs)
@@ -43,7 +53,7 @@ async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: 
             wait = backoff * (2 ** i)
             log.warning("Request error %s, retry in %.1fs: %s", e, wait)
             await asyncio.sleep(wait)
-    return None  # unreachable
+    raise RuntimeError("HTTP retry loop exited unexpectedly")
 
 
 def _load_prompt(path: str) -> str:
@@ -61,8 +71,7 @@ def _build_prompt(stage: int, payload: dict) -> str:
 
 
 async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
-    """Call either OpenRouter (cloud) or Ollama (local) based on config.
-    Returns parsed JSON dict. Falls back to {} on failure."""
+    """Call the configured OpenRouter or Ollama provider and parse a JSON object."""
     if config.USE_OPENROUTER:
         if not config.OPENROUTER_API_KEY:
             raise LLMResponseError(
@@ -95,11 +104,21 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
             )
             resp.raise_for_status()
             data = resp.json()
+            if not isinstance(data, dict):
+                log.warning("OpenRouter returned a non-object response")
+                return {}
             choices = data.get("choices")
             if not isinstance(choices, list) or not choices:
                 log.warning("OpenRouter returned no completion choices")
                 return {}
-            message = choices[0].get("message") or {}
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                log.warning("OpenRouter returned a malformed completion choice")
+                return {}
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                log.warning("OpenRouter returned a malformed completion message")
+                return {}
             raw = message.get("content")
             if not isinstance(raw, str):
                 log.warning("OpenRouter returned a non-text completion")
