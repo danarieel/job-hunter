@@ -103,11 +103,7 @@ hh.ru is the default source. Public vacancy access may work without OAuth creden
 
 ### Habr Career
 
-Habr is excluded from normal and `all` harvests. It is considered only when explicitly selected and both `HABR_API` and `HABR_API_TOKEN` are configured. API access depends on an activated Habr application and its current documentation. A credential-backed live smoke test has not been performed.
-
-```bash
-python main.py --once --sources habr
-```
+Habr Career collection is disabled. Its official API requires application activation and OAuth 2.0, limits requests to user-initiated actions, and restricts persistent storage of retrieved materials. The current pipeline stores vacancies in SQLite, so enabling this adapter would not be compliant. Re-enable it only after implementing a user-triggered, non-persistent flow against the activated application's current documentation. <https://career.habr.com/info/legal/api_rules>
 
 ### Telegram Channels
 
@@ -218,7 +214,6 @@ job-hunter/
 │   └── sources/
 │       ├── __init__.py
 │       ├── hh.py
-│       ├── habr.py
 │       └── telegram.py
 └── tests/
     ├── test_bot.py
