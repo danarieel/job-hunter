@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -73,8 +74,24 @@ class TelegramSource(BaseSource):
             return []
 
         session_path = Path(self.session).expanduser()
-        session_path.parent.mkdir(parents=True, exist_ok=True)
-        client = TelegramClient(str(session_path), self.api_id, self.api_hash)
+        session_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        session_file = (
+            session_path
+            if session_path.suffix == ".session"
+            else Path(f"{session_path}.session")
+        )
+        try:
+            file_descriptor = os.open(
+                session_file,
+                os.O_CREAT | os.O_EXCL | os.O_RDWR,
+                0o600,
+            )
+        except FileExistsError:
+            if os.name == "posix":
+                os.chmod(session_file, 0o600)
+        else:
+            os.close(file_descriptor)
+        client = TelegramClient(str(session_file), self.api_id, self.api_hash)
         vacancies: list[Vacancy] = []
         try:
             await client.connect()
@@ -115,5 +132,8 @@ class TelegramSource(BaseSource):
                         mask_text(str(exc)),
                     )
         finally:
-            await client.disconnect()
+            try:
+                await client.disconnect()
+            except Exception as exc:
+                log.warning("Telegram session disconnect failed: %s", mask_text(str(exc)))
         return vacancies
