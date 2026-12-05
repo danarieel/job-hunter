@@ -53,19 +53,19 @@ The requested branch name `refactor/deep-cleanup` already existed and had diverg
 
 ## Validation status
 
-GitHub Actions CI run [#580](https://github.com/danarieel/job-hunter/actions/runs/47527317560) completed successfully on commit `11991708fd86f4f31a25955a23e2867511d86581`.
+GitHub Actions PR CI run [#588](https://github.com/danarieel/job-hunter/actions/runs/47527786577) completed successfully on code-bearing commit `7f92ada739de92bed8db9ec7329d1500b72e2c80`.
 
 | Check | Python 3.10 | Python 3.12 |
 |---|---:|---:|
 | Ruff | Passed | Passed |
 | compileall | Passed | Passed |
-| pytest | Passed | Passed |
+| pytest | 109 passed | 109 passed |
 | Repository artifact path audit | Passed | Passed |
-| Runtime dependency audit | Passed | Passed |
+| Runtime dependency audit | Passed; no known vulnerabilities | Passed; no known vulnerabilities |
 | Docker Compose validation | Passed | Passed |
 | Application image build | Passed | Passed |
 
-The separate Gitleaks history scan also passed. These results apply to the exact commit above; any subsequent source change requires a fresh CI run.
+The separate Gitleaks history scan also passed. The audit-report update after this validated code commit changes documentation only; the PR workflow is rerun for the final head.
 
 ## Remaining operational checks
 
