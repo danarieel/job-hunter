@@ -326,12 +326,12 @@ def test_schema_migrations_preserve_existing_vacancies(db):
     db.init()
     assert db.is_seen("migration-preserved") is True
     with sqlite3.connect(db.path) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
         columns = {
             row[1]
             for row in connection.execute("PRAGMA table_info(vacancies)").fetchall()
         }
-    assert "delivery_claimed_at" in columns
+    assert {"delivery_claimed_at", "delivery_claim_token"} <= columns
 
 
 def test_sqlite_backup_is_consistent_and_restorable(db, tmp_path):
@@ -379,7 +379,7 @@ def test_notification_claim_prevents_duplicate_claims(db):
 
     assert [row["id"] for row in first_claim] == ["notification-claim"]
     assert second_claim == []
-    assert db.release_delivery_claim("notification-claim") is True
+    assert db.release_delivery_claim("notification-claim", first_claim[0]["delivery_claim_token"]) is True
     assert [row["id"] for row in db.claim_unnotified()] == ["notification-claim"]
 
 
@@ -465,6 +465,6 @@ def test_legacy_schema_migration_keeps_existing_rows(tmp_path):
         assert database.is_seen("legacy-record") is True
         assert database.get_vacancy_by_id("legacy-record")["title"] == "Legacy SRE"
         with sqlite3.connect(database_path) as connection:
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
     finally:
         database.close()
