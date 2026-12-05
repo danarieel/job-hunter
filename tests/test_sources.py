@@ -232,4 +232,4 @@ async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
     monkeypatch.setattr(config, "HH_CLIENT_SECRET", "")
     source = get_source("hh")
 
-    assert await source._auth_headers() == {"Authorization": "Bearer synthetic-token"}
+    assert await source.auth_headers() == {"Authorization": "Bearer synthetic-token"}
