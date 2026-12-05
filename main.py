@@ -24,8 +24,8 @@ import bot as tg_bot
 import config
 from modules import hunter
 from modules.database import Database
-from modules.verify import run_all_verifications
 from modules.security import mask_text
+from modules.verify import run_all_verifications
 
 logging.basicConfig(
     level=logging.INFO,
