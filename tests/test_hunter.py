@@ -78,19 +78,46 @@ async def test_stage2_returns_parsed():
 
 
 @pytest.mark.asyncio
-async def test_harvest_returns_zero_when_hh_empty(db):
-    """When fetch_hh returns empty and synthetic fallback is disabled, harvest returns 0."""
-    with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=[])), \
-         patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])), \
-         patch("modules.hunter._stage1", new=AsyncMock(return_value=True)), \
-         patch("modules.hunter._stage2", new=AsyncMock(return_value={
-             "score": 8,
-             "verdict": "ok",
-             "cover_letter": "letter"
-         })), \
-         patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="resume")):
-        added = await hunter.harvest(db)
-        assert added == 0  # synthetic fallback disabled
+async def test_harvest_routes_to_source_adapters(db):
+    """The public harvest entry point must not bypass the adapter registry."""
+    with patch(
+        "modules.hunter.harvest_all_sources",
+        new=AsyncMock(return_value=0),
+    ) as harvest_all:
+        assert await hunter.harvest(db) == 0
+    harvest_all.assert_awaited_once_with(db, sources=None)
+
+
+@pytest.mark.asyncio
+async def test_llm_does_not_silently_switch_provider_when_key_is_missing():
+    with (
+        patch("modules.hunter.config.USE_OPENROUTER", True),
+        patch("modules.hunter.config.OPENROUTER_API_KEY", ""),
+    ):
+        with pytest.raises(hunter.LLMResponseError):
+            await hunter._llm(AsyncMock(), "synthetic prompt")
+
+
+@pytest.mark.asyncio
+async def test_stage1_rejects_non_boolean_relevance():
+    client = AsyncMock()
+    vacancy = {"title": "DevOps", "description": "Linux Docker", "employer": "Synthetic"}
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={"relevant": "false"})):
+        with pytest.raises(hunter.LLMResponseError):
+            await hunter._stage1(client, vacancy)
+
+
+@pytest.mark.asyncio
+async def test_stage2_rejects_out_of_range_score():
+    client = AsyncMock()
+    vacancy = {"title": "DevOps", "description": "Linux", "employer": "Synthetic"}
+    with patch(
+        "modules.hunter._llm",
+        new=AsyncMock(return_value={"score": 99, "verdict": "bad", "cover_letter": ""}),
+    ):
+        with pytest.raises(hunter.LLMResponseError):
+            await hunter._stage2(client, vacancy, "synthetic resume")
+
 
 def test_detect_vacancy_language_cyrillic() -> None:
     """Cyrillic vacancy text -> 'ru' (cover letter must be written in Russian)."""
