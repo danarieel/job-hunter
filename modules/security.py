@@ -40,6 +40,11 @@ SENSITIVE_KEYS = {
     "aws_secret_access_key",
     "secret_access_key",
     "api_secret",
+    "client_secret",
+    "refresh_token",
+    "signature",
+    "cookie",
+    "set_cookie",
 }
 
 PII_KEYS = {
@@ -73,7 +78,7 @@ _SECRET_PATTERNS = (
     re.compile(
         r"(?i)\b(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|"
         r"api[-_]?key|api[-_]?secret|aws[-_]?access[-_]?key[-_]?id|aws[-_]?secret[-_]?access[-_]?key|"
-        r"secret[-_]?access[-_]?key|password|passwd|secret|token|key)\s*[:=]\s*[^\s,;}]+"
+        r"secret[-_]?access[-_]?key|password|passwd|secret|token|key|signature|cookie|session)\s*[:=]\s*[^\s,;}]+"
     ),
     re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
