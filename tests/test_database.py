@@ -232,3 +232,22 @@ def test_add_rejected_redacts_personal_data_from_reason(db):
     assert len(rejected) == 1
     assert "person@example.test" not in rejected[0]["reason"]
     assert "+1 202 555 0142" not in rejected[0]["reason"]
+
+
+
+def test_in_memory_database_persists_across_connections():
+    db = Database(":memory:")
+    try:
+        db.init()
+        vacancy = {
+            "id": "memory-vacancy",
+            "source": "hh",
+            "title": "Synthetic role",
+            "employer": "Synthetic Corp",
+            "url": "https://example.test/jobs/memory",
+        }
+        assert db.add_vacancy(vacancy) is True
+        assert db.is_seen("memory-vacancy") is True
+        assert len(db.get_unnotified()) == 1
+    finally:
+        db.close()
