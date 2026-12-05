@@ -16,7 +16,7 @@ from typing import Optional
 import httpx
 from tenacity import (
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential_jitter,
 )
@@ -317,7 +317,16 @@ class BaseSource(abc.ABC):
         @retry(
             wait=wait_exponential_jitter(initial=1, max=30),
             stop=stop_after_attempt(self.max_retries),
-            retry=retry_if_exception_type((httpx.RequestError, httpx.HTTPStatusError, RateLimitError)),
+            retry=retry_if_exception(
+                lambda exc: isinstance(exc, (httpx.RequestError, RateLimitError))
+                or (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and (
+                        exc.response.status_code in {408, 425, 429}
+                        or exc.response.status_code >= 500
+                    )
+                )
+            ),
             before_sleep=lambda state: log.warning(
                 "Retrying source %s (attempt %d)",
                 self.SOURCE_KEY,
