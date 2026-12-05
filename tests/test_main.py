@@ -6,6 +6,13 @@ import pytest
 import main
 
 
+@pytest.mark.parametrize("value", ["", "   "])
+def test_int_env_uses_default_for_empty_values(monkeypatch, value: str) -> None:
+    monkeypatch.setenv("OPTIONAL_INT", value)
+
+    assert main.config._int_env("OPTIONAL_INT", 0, minimum=0) == 0
+
+
 @pytest.mark.parametrize("value", ["", "invalid", "0", "-15"])
 def test_parse_interval_uses_safe_default_for_invalid_values(monkeypatch, value: str) -> None:
     monkeypatch.setattr(main.config, "HARVEST_INTERVAL", value)
