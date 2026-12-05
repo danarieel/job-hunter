@@ -288,15 +288,14 @@ if __name__ == "__main__":
             dp = Dispatcher()
             tg_bot.setup(bot, dp, db)
             task = asyncio.create_task(dp.start_polling(bot, drop_pending_updates=True))
-            await asyncio.sleep(3)  # let session initialize
-            sent = await tg_bot.send_pending_cards()
-            task.cancel()
             try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            await bot.session.close()
-            log.info("Demo sent %d cards to Telegram", sent)
+                await asyncio.sleep(3)
+                sent = await tg_bot.send_pending_cards()
+                log.info("Demo sent %d cards to Telegram", sent)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                await bot.session.close()
         asyncio.run(_demo())
         sys.exit(0)
 
