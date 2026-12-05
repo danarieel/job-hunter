@@ -1,10 +1,9 @@
 """Fail when private runtime data is tracked in the repository or its history."""
 
+import pathlib
 import re
 import subprocess
 import sys
-import pathlib
-
 
 _SENSITIVE_SUFFIX = re.compile(
     r"(?i)(?:\.(?:sqlite3?|db)(?:[-.].*)?|"
@@ -19,7 +18,7 @@ def is_sensitive_path(path: str) -> bool:
     normalized = path.replace("\\", "/")
     if normalized.startswith("./"):
         normalized = normalized[2:]
-    basename = pathlib.PurePosixPath(normalized).name.casefold()
+    basename = pathlib.pathlib.PurePosixPath(normalized).name.casefold()
 
     if normalized == ".env.example":
         return False
@@ -38,7 +37,7 @@ def is_sensitive_path(path: str) -> bool:
         "dumps",
         "exports",
     }
-    if any(part in sensitive_directories for part in PurePosixPath(normalized).parts):
+    if any(part in sensitive_directories for part in pathlib.PurePosixPath(normalized).parts):
         return True
     return _SENSITIVE_SUFFIX.search(basename) is not None
 
