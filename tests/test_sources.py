@@ -117,6 +117,7 @@ async def test_circuit_breaker_transitions():
     await asyncio.sleep(0.6)
     assert cb.state == "half-open"
     assert await cb.can_execute() is True
+    assert await cb.can_execute() is False
     await cb.record_success()
     await asyncio.sleep(0.01)
     assert cb.state == "closed"
