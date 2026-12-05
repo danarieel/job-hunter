@@ -190,3 +190,30 @@ async def test_hh_source_uses_configured_bearer_token(monkeypatch) -> None:
     monkeypatch.setattr(hh_module.config, "HH_TOKEN_EXPIRES_AT", 0)
     source = hh_module.HHSource()
     assert await source._auth_headers() == {"Authorization": "Bearer test-token"}
+
+@pytest.mark.asyncio
+async def test_llm_failure_does_not_abort_remaining_vacancies(db):
+    from modules import hunter
+
+    with patch(
+        "modules.hunter._stage1",
+        new=AsyncMock(side_effect=[
+            hunter.LLMResponseError("provider returned invalid JSON"),
+            True,
+            True,
+        ]),
+    ), patch(
+        "modules.hunter._stage2",
+        new=AsyncMock(return_value={
+            "score": 8,
+            "verdict": "ok",
+            "cover_letter": "",
+        }),
+    ), patch(
+        "modules.hunter._fetch_resume_text",
+        new=AsyncMock(return_value="resume"),
+    ):
+        added = await hunter.harvest_all_sources(db, sources=["mock"])
+
+    assert added == 2
+    assert len(db.get_unnotified()) == 2
