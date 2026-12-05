@@ -90,6 +90,5 @@ data/
 dumps/
 backups/
 exports/
-*.sql
 *.sql.gz
 *.old
