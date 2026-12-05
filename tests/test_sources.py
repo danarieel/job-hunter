@@ -372,3 +372,32 @@ async def test_hh_source_refreshes_oauth_token_after_401(monkeypatch) -> None:
         {"Authorization": "Bearer fresh-token"},
     ]
     assert source.auth_headers.await_count == 2
+
+
+
+def test_source_components_reject_non_finite_limits() -> None:
+    with pytest.raises(ValueError):
+        RateLimiter(rate=float("nan"))
+    with pytest.raises(ValueError):
+        RateLimiter(rate=1, burst=float("inf"))
+    with pytest.raises(ValueError):
+        CircuitBreaker(recovery_timeout=float("inf"))
+    with pytest.raises(ValueError):
+        _MockSource(timeout=float("nan"))
+
+
+@pytest.mark.asyncio
+async def test_source_search_rejects_invalid_pagination_and_adapter_result() -> None:
+    class InvalidResultSource(BaseSource):
+        SOURCE_KEY = "invalid-result"
+
+        async def fetch_vacancies(self, query, page=0, per_page=50, **extra_params):
+            return None
+
+    source = InvalidResultSource(rate_limit=100)
+    with pytest.raises(ValueError):
+        await source.search("synthetic", page=-1)
+
+    async with source:
+        with pytest.raises(TypeError, match="non-list result"):
+            await source.search("synthetic")
