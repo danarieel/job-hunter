@@ -208,43 +208,53 @@ async def main(sources: list[str] | None = None) -> None:
 
 
 def cli() -> None:
-        parser = argparse.ArgumentParser(description="Job Hunter AI Career Agent")
-        parser.add_argument("--sources", nargs="+", default=None,
-                            choices=["hh", "telegram", "all"],
-                            help="Which sources to harvest (default: all)")
-        parser.add_argument("--verify", action="store_true", help="Run verification suite and exit")
-        args, _ = parser.parse_known_args(sys.argv[1:])
+    parser = argparse.ArgumentParser(description="Job Hunter AI Career Agent")
+    parser.add_argument(
+        "--sources",
+        nargs="+",
+        default=None,
+        choices=["hh", "telegram", "all"],
+        help="Which sources to harvest (default: all)",
+    )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Run verification suite and exit",
+    )
+    args, _ = parser.parse_known_args(sys.argv[1:])
 
-        if args.verify:
-            report = asyncio.run(run_all_verifications())
-            print(report.summary())
-            sys.exit(0 if report.passed else 1)
+    if args.verify:
+        report = asyncio.run(run_all_verifications())
+        print(report.summary())
+        sys.exit(0 if report.passed else 1)
 
-        if "--check" in sys.argv:
-            log.info("Running --check diagnostics...")
-            asyncio.run(_run_checks())
-            sys.exit(0)
+    if "--check" in sys.argv:
+        log.info("Running --check diagnostics...")
+        asyncio.run(_run_checks())
+        sys.exit(0)
 
-        if "--once" in sys.argv:
-            async def _once():
-                db = Database(config.DB_PATH)
+    if "--once" in sys.argv:
+        async def _once() -> None:
+            db = Database(config.DB_PATH)
+            db.init()
+            await _one_harvest(db, sources=args.sources)
+
+        asyncio.run(_once())
+        sys.exit(0)
+
+    if "--demo" in sys.argv:
+        async def _demo() -> None:
+            _validate_owner_chat_id()
+            if not config.TELEGRAM_BOT_TOKEN:
+                raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
+            with tempfile.TemporaryDirectory(prefix="job-hunter-demo-") as temp_dir:
+                db = Database(str(Path(temp_dir) / "demo.sqlite"))
                 db.init()
-                await _one_harvest(db, sources=args.sources)
-            asyncio.run(_once())
-            sys.exit(0)
-
-        if "--demo" in sys.argv:
-            async def _demo():
-                _validate_owner_chat_id()
-                if not config.TELEGRAM_BOT_TOKEN:
-                    raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
-                with tempfile.TemporaryDirectory(prefix="job-hunter-demo-") as temp_dir:
-                    db = Database(str(Path(temp_dir) / "demo.sqlite"))
-                    db.init()
-                    now = datetime.now(timezone.utc).isoformat()
-                    synthetic = hunter.generate_synthetic_vacancies(per_query=1, seed=1)
-                    for vacancy in synthetic[:2]:
-                        db.add_vacancy({
+                now = datetime.now(timezone.utc).isoformat()
+                synthetic = hunter.generate_synthetic_vacancies(per_query=1, seed=1)
+                for vacancy in synthetic[:2]:
+                    db.add_vacancy(
+                        {
                             "id": vacancy["id"],
                             "source": vacancy["source"],
                             "title": vacancy["title"],
@@ -252,39 +262,43 @@ def cli() -> None:
                             "url": vacancy["url"],
                             "description": vacancy["description"],
                             "score": 7,
-                            "verdict": f"Demo: strong infrastructure fit for {vacancy['title'][:60]}.",
+                            "verdict": (
+                                "Demo: strong infrastructure fit for "
+                                f"{vacancy['title'][:60]}."
+                            ),
                             "cover_letter": "Synthetic demo cover letter.",
                             "status": "new",
                             "created_at": now,
                             "updated_at": now,
-                        })
-
-                    demo_bot = Bot(
-                        token=config.TELEGRAM_BOT_TOKEN,
-                        session=(
-                            AiohttpSession(proxy=config.TELEGRAM_PROXY)
-                            if config.TELEGRAM_PROXY
-                            else None
-                        ),
+                        }
                     )
-                    dispatcher = Dispatcher()
-                    tg_bot.setup(demo_bot, dispatcher, db)
-                    polling_task = asyncio.create_task(
-                        dispatcher.start_polling(demo_bot, drop_pending_updates=True)
-                    )
-                    try:
-                        await asyncio.sleep(3)
-                        sent = await tg_bot.send_pending_cards()
-                        log.info("Demo sent %d synthetic cards", sent)
-                    finally:
-                        polling_task.cancel()
-                        await asyncio.gather(polling_task, return_exceptions=True)
-                        await demo_bot.session.close()
 
-            asyncio.run(_demo())
-            sys.exit(0)
+                demo_bot = Bot(
+                    token=config.TELEGRAM_BOT_TOKEN,
+                    session=(
+                        AiohttpSession(proxy=config.TELEGRAM_PROXY)
+                        if config.TELEGRAM_PROXY
+                        else None
+                    ),
+                )
+                dispatcher = Dispatcher()
+                tg_bot.setup(demo_bot, dispatcher, db)
+                polling_task = asyncio.create_task(
+                    dispatcher.start_polling(demo_bot, drop_pending_updates=True)
+                )
+                try:
+                    await asyncio.sleep(3)
+                    sent = await tg_bot.send_pending_cards()
+                    log.info("Demo sent %d synthetic cards", sent)
+                finally:
+                    polling_task.cancel()
+                    await asyncio.gather(polling_task, return_exceptions=True)
+                    await demo_bot.session.close()
 
-        asyncio.run(main(args.sources))
+        asyncio.run(_demo())
+        sys.exit(0)
+
+    asyncio.run(main(args.sources))
 
 
 
