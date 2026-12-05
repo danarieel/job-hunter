@@ -4,7 +4,7 @@
 
 An adapter-based job discovery pipeline for infrastructure and software operations roles. It collects vacancies, evaluates them with a configured LLM provider, stores results in SQLite, and delivers shortlisted vacancies to one configured private Telegram chat.
 
-The default collector is hh.ru. Habr Career and Telegram channel collection are optional and require explicit configuration. The application does not fabricate vacancies when a source is unavailable. The `--demo` command uses synthetic fixtures in a temporary database.
+The default collector is hh.ru. Telegram channel collection is optional and requires explicit configuration. Habr Career collection is disabled until a compliant non-persistent integration is implemented. The application does not fabricate vacancies when a source is unavailable. The `--demo` command uses synthetic fixtures in a temporary database.
 
 ## Stack
 
@@ -75,13 +75,19 @@ OpenRouter is selected by default. If `USE_OPENROUTER=true` and the API key is m
 | `OPENROUTER_BASE_URL` | OpenRouter-compatible API base URL |
 | `OPENROUTER_MODEL_STAGE1` | Model used for relevance filtering |
 | `OPENROUTER_MODEL_STAGE2` | Model used for vacancy evaluation |
+| `OPENROUTER_TIMEOUT` | OpenRouter request timeout in seconds |
 | `OLLAMA_URL` | Local Ollama generation endpoint |
 | `OLLAMA_TIMEOUT` | Local LLM request timeout in seconds |
 | `MODEL_STAGE1`, `MODEL_STAGE2` | Local Ollama model names |
 | `DB_PATH` | SQLite database path |
 | `HARVEST_INTERVAL` | Harvest interval in seconds |
 | `MAX_VACANCIES_PER_CYCLE` | Maximum vacancies processed per cycle |
+| `SCORE_THRESHOLD` | Minimum LLM score required to keep a vacancy |
 | `HH_QUERIES` | Comma-separated hh.ru search terms |
+| `HH_EXPERIENCE` | hh.ru experience filter |
+| `HH_PER_PAGE`, `HH_MAX_PAGES` | hh.ru pagination limits |
+| `HH_PROXY` | Optional proxy for hh.ru requests |
+| `HH_TOKEN_EXPIRES_AT` | Expiry timestamp for a pre-issued hh.ru token |
 | `HH_CLIENT_ID`, `HH_CLIENT_SECRET` | Optional hh.ru OAuth client credentials |
 | `HH_ACCESS_TOKEN` | Optional pre-issued hh.ru access token |
 | `RESUME_TEXT` | Resume text supplied directly |
@@ -111,7 +117,7 @@ Telegram channel collection is disabled by default. Enable it only when needed:
 USE_TELEGRAM_CHANNELS=true
 TELEGRAM_API_ID=...
 TELEGRAM_API_HASH=...
-TELEGRAM_SESSION_PATH=.tg_session
+TELEGRAM_SESSION_PATH=.sessions/telegram
 ```
 
 The harvest process uses an existing authorized Telethon session and never starts an interactive login prompt. Persist the session file securely and do not commit or share it.
