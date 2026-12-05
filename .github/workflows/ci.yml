@@ -45,6 +45,8 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config --quiet
+      - name: Build application image
+        run: docker build --pull --tag job-hunter-ci:test .
 
   secret-scan:
     runs-on: ubuntu-latest
