@@ -188,7 +188,14 @@ def _format_card(v: dict) -> str:
     source = v.get("source", "")
     url = v.get("url") or ""
     if source == "hh":
-        url = f"https://hh.ru/vacancy/{v.get('id', '')}"
+        vacancy_id = str(v.get("id", ""))
+        if _safe_url(url) == "#":
+            numeric_id = vacancy_id.removeprefix("hh:")
+            url = (
+                f"https://hh.ru/vacancy/{numeric_id}"
+                if numeric_id.isdigit()
+                else "#"
+            )
         link_label = "Открыть на hh.ru"
         src_badge = "🔵 HH"
     elif source == "telegram":
