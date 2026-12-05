@@ -7,6 +7,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -249,6 +250,8 @@ class BaseSource(abc.ABC):
         try:
             await self.rate_limiter.acquire()
             vacancies = await self._fetch_with_retry(query, page, per_page, **extra_params)
+            if not isinstance(vacancies, list):
+                raise TypeError(f"{self.SOURCE_KEY} source returned a non-list result")
             self._stats["success"] += 1
             await self.circuit.record_success()
             return vacancies
