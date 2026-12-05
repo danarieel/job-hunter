@@ -49,5 +49,4 @@ backups/
 exports/
 *.secret
 *.token
-*.sql
 *.old
