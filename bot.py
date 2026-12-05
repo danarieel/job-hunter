@@ -69,6 +69,8 @@ def _safe_url(value: object, source: str) -> str:
             or parsed.username is not None
             or parsed.password is not None
             or host not in allowed_hosts.get(source, set())
+            or parsed.port not in (None, 443)
+            or any(char.isspace() for char in value)
         ):
             return ""
     except ValueError:
@@ -266,8 +268,13 @@ async def _generate_cover_letter(vacancy: dict) -> str:
     if not vacancy:
         return ""
     try:
+        resume_text = (
+            await hunter._fetch_resume_text(config.RESUME_URL)
+            if config.RESUME_URL
+            else config.RESUME_TEXT
+        )
         async with httpx.AsyncClient() as client:
-            result = await hunter._stage2(client, vacancy, resume=hunter.config.RESUME_TEXT)
+            result = await hunter._stage2(client, vacancy, resume=resume_text)
         return (result or {}).get("cover_letter") or ""
     except Exception as e:
         log.warning("Cover letter generation failed: %s", mask_text(str(e)))
@@ -296,8 +303,8 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             "/status — текущие вакансии (с учётом фильтра)\n"
             "/stats — статистика базы\n"
             "/rejected — последние отклонённые вакансии с причинами\n"
-            "/approve <id> — пометить вакансию как одобренную\n"
-            "/skip <id> — пропустить вакансию\n\n"
+            "/approve &lt;id&gt; — пометить вакансию как одобренную\n"
+            "/skip &lt;id&gt; — пропустить вакансию\n\n"
             "Меню (кнопки снизу):\n"
             "• 📋 Статус — список вакансий\n"
             "• 🔎 HH — только вакансии с hh.ru\n"
@@ -701,7 +708,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             text = (
                 "📡 <b>Источники</b>\n\n"
                 f"Telegram-каналы: <code>{_esc(channels)}</code>\n"
-                f"hh.ru: {'✅ включён' if config.HH_API else '❌ отключён'}\n"
+                "hh.ru: ✅ включён\n"
                 f"TG-каналы: {'✅ включены' if config.USE_TELEGRAM_CHANNELS else '❌ выключены'}\n\n"
                 "✏️ Изменяется через <code>TG_CHANNELS</code> и "
                 "<code>USE_TELEGRAM_CHANNELS</code> в <code>.env</code>."
@@ -711,10 +718,16 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:interval":
+            try:
+                interval_seconds = int(config.HARVEST_INTERVAL)
+                if interval_seconds <= 0:
+                    interval_seconds = 900
+            except (TypeError, ValueError):
+                interval_seconds = 900
             text = (
                 "⏱ <b>Интервал сбора</b>\n\n"
-                f"Текущий: <b>{config.HARVEST_INTERVAL}</b> сек "
-                f"(~{config.HARVEST_INTERVAL // 60} мин)\n\n"
+                f"Текущий: <b>{interval_seconds}</b> сек "
+                f"(~{interval_seconds // 60} мин)\n\n"
                 "✏️ Изменяется через <code>HARVEST_INTERVAL</code> в <code>.env</code>."
             )
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_settings_menu())
