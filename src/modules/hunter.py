@@ -60,7 +60,7 @@ async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
     """Call the configured provider and require a valid JSON object response."""
     if config.USE_OPENROUTER:
         if not config.OPENROUTER_API_KEY:
-            raise LLMResponseError("OpenRouter API key is not configured")
+            raise LLMProviderError("OpenRouter API key is not configured")
         return await _openrouter(client, prompt, stage)
     return await _ollama(client, prompt, stage)
 
@@ -216,7 +216,9 @@ async def _fetch_resume_text(url: str) -> str:
 
 async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
     """Fast pre-filter: stop words followed by a strict LLM relevance result."""
-    text = f"{vacancy.get('title', '')} {vacancy.get('description', '')}".lower()
+    title = str(vacancy.get("title") or "")[:300]
+    description = str(vacancy.get("description") or "")[:6000]
+    text = f"{title} {description}".lower()
     if any(word in text for word in STOP_WORDS):
         return False
 
@@ -241,7 +243,10 @@ async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
 def _detect_vacancy_language(vacancy: dict) -> str:
     """Detect the language of the vacancy text: Cyrillic -> 'ru', otherwise 'en'."""
     text = " ".join(
-        str(v or "") for v in (vacancy.get("title"), vacancy.get("description"))
+        (
+            str(vacancy.get("title") or "")[:300],
+            str(vacancy.get("description") or "")[:6_000],
+        )
     ).lower()
     if not text.strip():
         return "ru"
@@ -261,7 +266,7 @@ async def _stage2(
 ) -> dict:
     """Deep evaluation: score + verdict + cover letter. Injects user feedback as in-context learning.
 
-    The cover letter is always written in the language of the vacancy itself
+    When requested, the cover letter is written in the language of the vacancy itself
     (detected from title/description). The prompt receives the maximum context
     available (title, employer, full description, url, salary/stack metadata)
     plus instructions to ignore employer "trap" phrases that reveal whether the
@@ -277,16 +282,30 @@ async def _stage2(
         "url": str(vacancy.get("url") or "")[:1_000],
         "language": vacancy_lang,
     }
-    for key in ("salary_min", "salary_max", "currency", "location", "remote", "experience", "skills"):
-        if key in vacancy and vacancy.get(key) is not None:
-            payload[key] = vacancy[key]
+    for key in (
+        "salary_min",
+        "salary_max",
+        "currency",
+        "location",
+        "remote",
+        "experience",
+        "skills",
+    ):
+        value = vacancy.get(key)
+        if value is None:
+            continue
+        if key == "skills":
+            if isinstance(value, (list, tuple)):
+                payload[key] = [str(skill)[:100] for skill in value[:30]]
+            else:
+                payload[key] = str(value)[:2_000]
+        elif key in {"salary_min", "salary_max"} and isinstance(value, (int, float)):
+            payload[key] = value
+        elif key == "remote" and isinstance(value, bool):
+            payload[key] = value
+        else:
+            payload[key] = str(value)[:500]
     prompt = _build_prompt(2, payload)
-    if not generate_cover_letter:
-        prompt += (
-            "\n\nSCREENING MODE: assess relevance and score only. "
-            "Return an empty string for cover_letter; do not draft an application letter."
-        )
-
     lang_word = "русском" if vacancy_lang == "ru" else "английском"
     prompt += (
         f"\n\nЯЗЫК ОБЪЕКТА: сопроводительное письмо (и вердикт) должно быть полностью "
@@ -308,9 +327,17 @@ async def _stage2(
             f" При оценке этого кандидата используй эти замечания для коррекции решения."
             f" Отклики пользователя: {fb_lines}"
         )
+    if not generate_cover_letter:
+        prompt += (
+            "\n\nSCREENING MODE: assess relevance and score only. "
+            "Return an empty string for cover_letter; do not draft an application letter. "
+            "This instruction overrides all general cover-letter guidance above."
+        )
     data = await _llm(client, prompt, stage=2)
     score_value = data.get("score")
-    if isinstance(score_value, bool):
+    if isinstance(score_value, bool) or not isinstance(score_value, (int, str)):
+        raise LLMResponseError("Stage 2 response contains an invalid score")
+    if isinstance(score_value, str) and not re.fullmatch(r"\d+", score_value.strip()):
         raise LLMResponseError("Stage 2 response contains an invalid score")
     try:
         score = int(score_value)
@@ -321,7 +348,7 @@ async def _stage2(
 
     verdict = data.get("verdict")
     cover_letter = data.get("cover_letter", "")
-    if not isinstance(verdict, str) or not isinstance(cover_letter, str):
+    if not isinstance(verdict, str) or not verdict.strip() or not isinstance(cover_letter, str):
         raise LLMResponseError("Stage 2 response contains invalid text fields")
     return {
         "score": score,

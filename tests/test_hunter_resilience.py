@@ -72,6 +72,8 @@ async def test_screening_stage2_bounds_context_and_skips_cover_letter(monkeypatc
         "employer": "Example Systems",
         "description": "D" * 50_000,
         "url": "https://example.test/" + "u" * 2_000,
+        "location": "L" * 5_000,
+        "skills": ["K" * 500 for _ in range(500)],
     }
 
     result = await hunter._stage2(
@@ -133,3 +135,22 @@ async def test_harvest_stops_llm_work_after_provider_becomes_unavailable(
     assert added == 0
     assert stage1.await_count == 1
     assert database.get_unnotified() == []
+
+
+
+@pytest.mark.asyncio
+async def test_stage2_rejects_fractional_scores(monkeypatch) -> None:
+    monkeypatch.setattr(
+        hunter,
+        "_llm",
+        AsyncMock(
+            return_value={
+                "score": 8.5,
+                "verdict": "Synthetic match",
+                "cover_letter": "",
+            }
+        ),
+    )
+
+    with pytest.raises(hunter.LLMResponseError, match="invalid score"):
+        await hunter._stage2(AsyncMock(), {"title": "Synthetic SRE"})

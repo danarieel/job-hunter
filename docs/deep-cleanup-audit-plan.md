@@ -44,6 +44,12 @@ The requested branch name `refactor/deep-cleanup` already existed and had diverg
 - Earlier reachable Git history contains previously committed personal resume/profile material in an old environment-template revision. The current template is sanitized, but the historical blob remains reachable. Its contents are intentionally not reproduced here. No Git history rewrite was authorized or performed.
 - Gitleaks scans Git history for credential patterns; it does not detect all personal information. If CI identifies a real credential, rotate it at its provider and revoke the old value. Historical PII removal requires a separately approved coordinated history rewrite and is outside this change.
 
+## Remaining limitations
+
+- Docker Compose has no service healthchecks. The restart policy handles process exit but does not prove Telegram or LLM provider readiness.
+- SQLite remains a single-host persistence layer; multi-host operation needs a server database and durable queue.
+- Telegram message delivery is at-least-once around ambiguous failures because the Bot API does not expose a send idempotency key.
+
 ## Validation status
 
 Automated validation is pending for the final pull-request head. Do not treat local reasoning or the existence of tests as proof that the checks passed. The PR CI matrix must pass on Python 3.10 and 3.12, including Ruff, compileall, pytest, repository hygiene, pip-audit, Compose validation, Docker build, and the Gitleaks history scan.

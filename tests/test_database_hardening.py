@@ -86,14 +86,20 @@ def test_notification_claim_is_exclusive_across_database_instances(tmp_path) -> 
     second.init()
     assert first.add_vacancy(_vacancy("hh:claim-1")) is True
 
-    claimed = first.claim_unnotified(limit=10)
-    assert [row["id"] for row in claimed] == ["hh:claim-1"]
-    assert second.claim_unnotified(limit=10) == []
+    from concurrent.futures import ThreadPoolExecutor
 
-    assert first.release_notification_claim("hh:claim-1") is True
-    claimed_again = second.claim_unnotified(limit=10)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_future = executor.submit(first.claim_unnotified, 10)
+        second_future = executor.submit(second.claim_unnotified, 10)
+        first_claim = first_future.result()
+        second_claim = second_future.result()
+
+    assert len(first_claim) + len(second_claim) == 1
+    claimant, other = (first, second) if first_claim else (second, first)
+    assert claimant.release_notification_claim("hh:claim-1") is True
+    claimed_again = other.claim_unnotified(limit=10)
     assert [row["id"] for row in claimed_again] == ["hh:claim-1"]
-    assert second.mark_notification_sent("hh:claim-1") is True
+    assert other.mark_notification_sent("hh:claim-1") is True
     assert first.claim_unnotified(limit=10) == []
 
 
@@ -127,8 +133,11 @@ def test_backup_is_consistent_private_and_non_overwriting(tmp_path) -> None:
 
     assert integrity == "ok"
     assert ids == [("hh:backup-1",)]
-    if hasattr(backup_path.stat(), "st_mode"):
-        assert backup_path.stat().st_mode & 0o077 == 0
+    assert backup_path.stat().st_mode & 0o077 == 0
+
+    restored = Database(backup_path)
+    restored.init()
+    assert restored.is_seen("hh:backup-1")
 
     with pytest.raises(FileExistsError):
         database.backup(backup_path)

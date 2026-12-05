@@ -230,6 +230,7 @@ GitHub Actions runs lint, compilation, tests, repository hygiene, runtime depend
 | Ollama is unavailable | Check the service URL, model pull status, and container profile. Set `USE_OPENROUTER=false` only when intentionally using Ollama. |
 | Telegram delivery fails | Check bot token, private chat ID, network, and Telegram rate limits. Failed claims are released for a later cycle. |
 | SQLite is locked | Confirm only intended application instances are running, check disk health, and allow the configured busy timeout to work. |
+| Connectivity diagnostics report failures but exit successfully | `python main.py --check` is informational and always exits with status 0. Inspect its logs; use `python main.py --verify` for the verification suite's exit status. |
 | Telethon source is empty | Confirm explicit opt-in, API credentials, channel visibility, and an already-authorized session file. |
 
 ## Limitations
@@ -239,6 +240,7 @@ GitHub Actions runs lint, compilation, tests, repository hygiene, runtime depend
 - LLM relevance scores are probabilistic and require human review.
 - PII masking cannot reliably identify arbitrary names or every personal detail in free text.
 - SQLite is suitable for a single-host deployment; high-volume multi-host operation would require a server database and a dedicated queue.
+- Docker Compose does not currently define service healthchecks. The restart policy handles process exit, but it does not prove Telegram or LLM provider readiness.
 - Telegram delivery is at-least-once around ambiguous network/process failures, not exactly-once.
 - Habr Career is intentionally disabled pending a compliant integration.
 - Real credential-backed end-to-end operation must be verified by the operator in the deployment environment.
