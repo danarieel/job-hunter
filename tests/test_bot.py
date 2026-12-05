@@ -135,3 +135,25 @@ def test_owner_chat_authorization(monkeypatch) -> None:
     assert tg_bot._is_authorized_chat(123456) is False
     assert tg_bot._is_authorized_chat("not-a-chat-id") is False
     assert tg_bot._is_authorized_chat(None) is False
+
+def test_safe_url_rejects_non_http_schemes() -> None:
+    assert tg_bot._safe_url("javascript:alert(1)") == "#"
+    assert tg_bot._safe_url("data:text/html,test") == "#"
+    assert tg_bot._safe_url("//example.com/path") == "#"
+    assert tg_bot._safe_url("https://example.com/job") == "https://example.com/job"
+
+
+def test_format_card_escapes_untrusted_link_target() -> None:
+    card = {
+        "id": "external-1",
+        "source": "other",
+        "title": "DevOps",
+        "employer": "Example",
+        "score": 8,
+        "verdict": "Relevant",
+        "cover_letter": "",
+        "url": "javascript:alert(1)",
+    }
+    text = tg_bot._format_card(card)
+    assert "href='#'" in text
+    assert "javascript:" not in text
