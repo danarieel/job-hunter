@@ -1,6 +1,6 @@
-aiogram>=3.7,<4
-httpx>=0.27,<1
-python-dotenv>=1,<2
-telethon>=1.34,<2
-tenacity>=8.2,<10
-aiohttp-socks>=0.9,<1
+aiogram==3.31.0
+httpx==0.29.0
+python-dotenv==1.2.4
+telethon==1.46.0
+tenacity==9.2.1
+aiohttp-socks==0.12.0
