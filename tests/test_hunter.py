@@ -313,3 +313,25 @@ async def test_duplicate_unpersisted_vacancy_is_not_evaluated_twice(db, monkeypa
 
     assert stage1.await_count == 1
     assert db.is_seen("duplicate-cycle-id") is False
+
+
+@pytest.mark.asyncio
+async def test_stage2_skips_cover_letter_until_explicitly_requested():
+    client = AsyncMock()
+    mock_llm = AsyncMock(return_value={
+        "score": 8,
+        "verdict": "Synthetic relevance verdict",
+        "cover_letter": "Unrequested generated letter",
+    })
+    with patch("modules.hunter._llm", new=mock_llm):
+        result = await hunter._stage2(
+            client,
+            {"title": "Synthetic SRE", "description": "Linux and Kubernetes"},
+            resume="Synthetic resume",
+            generate_cover_letter=False,
+        )
+
+    prompt = mock_llm.call_args.args[1]
+    assert '"generate_cover_letter": false' in prompt
+    assert result["score"] == 8
+    assert result["cover_letter"] == ""
