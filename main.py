@@ -97,9 +97,12 @@ async def _run_checks() -> None:
             log.warning("Could not contact Telegram API: %s", e)
 
     # OpenRouter / Ollama connectivity
-    if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
-        try:
-            import httpx
+    if config.USE_OPENROUTER:
+        if not config.OPENROUTER_API_KEY:
+            log.error("USE_OPENROUTER=true but OPENROUTER_API_KEY is not configured")
+        else:
+            try:
+                import httpx
             async with httpx.AsyncClient() as tc:
                 resp = await tc.post(
                     f"{config.OPENROUTER_BASE_URL}/chat/completions",
