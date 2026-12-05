@@ -314,6 +314,10 @@ async def harvest_all_sources(db, sources=None):
             selected.remove("telegram")
             log.warning("Telegram source was requested but API credentials are incomplete")
 
+    if not selected:
+        log.info("No eligible vacancy sources are configured")
+        return 0
+
     total_added = 0
     processed = 0
     async with httpx.AsyncClient() as client:
