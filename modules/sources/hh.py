@@ -31,9 +31,9 @@ class HHSource(BaseSource):
         self._access_token = config.HH_ACCESS_TOKEN
         self._token_expires_at = config.HH_TOKEN_EXPIRES_AT
 
-    async def _auth_headers(self) -> dict | None:
+    async def _auth_headers(self, force_refresh: bool = False) -> dict | None:
         """Return a valid HH bearer token, refreshing through client credentials if needed."""
-        if self._access_token and (
+        if not force_refresh and self._access_token and (
             not self._token_expires_at or time.time() < self._token_expires_at - 60
         ):
             return {"Authorization": f"Bearer {self._access_token}"}
@@ -85,6 +85,12 @@ class HHSource(BaseSource):
         resp = await self._client.get(
             f"{self.BASE_URL}/vacancies", params=params, headers=auth_headers
         )
+        if resp.status_code == 401 and config.HH_CLIENT_ID and config.HH_CLIENT_SECRET:
+            auth_headers = await self._auth_headers(force_refresh=True)
+            if auth_headers is not None:
+                resp = await self._client.get(
+                    f"{self.BASE_URL}/vacancies", params=params, headers=auth_headers
+                )
         if resp.status_code == 429:
             raise RateLimitError("hh.ru rate limited")
         resp.raise_for_status()
