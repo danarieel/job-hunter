@@ -158,9 +158,13 @@ async def main(args: argparse.Namespace | None = None) -> None:
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
     try:
-        int(config.TELEGRAM_CHAT_ID)
+        chat_id = int(config.TELEGRAM_CHAT_ID)
+        if chat_id <= 0:
+            raise ValueError
     except (TypeError, ValueError):
-        raise SystemExit("TELEGRAM_CHAT_ID must be your numeric Telegram chat ID") from None
+        raise SystemExit(
+            "TELEGRAM_CHAT_ID must be a positive private-chat ID"
+        ) from None
 
     db = Database(config.DB_PATH)
     db.init()
@@ -234,9 +238,13 @@ if __name__ == "__main__":
             if not config.TELEGRAM_BOT_TOKEN:
                 raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
             try:
-                int(config.TELEGRAM_CHAT_ID)
+                chat_id = int(config.TELEGRAM_CHAT_ID)
+                if chat_id <= 0:
+                    raise ValueError
             except (TypeError, ValueError):
-                raise SystemExit("TELEGRAM_CHAT_ID must be your numeric Telegram chat ID") from None
+                raise SystemExit(
+                    "TELEGRAM_CHAT_ID must be a positive private-chat ID"
+                ) from None
             db = Database(config.DB_PATH)
             db.init()
             now = datetime.now(timezone.utc).isoformat()
