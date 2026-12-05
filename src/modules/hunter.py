@@ -278,6 +278,8 @@ async def _stage2(
     cover_letter = data.get("cover_letter", "")
     if not isinstance(verdict, str) or not isinstance(cover_letter, str):
         raise LLMResponseError("Stage 2 response contains invalid text fields")
+    if not generate_cover_letter:
+        cover_letter = ""
     return {
         "score": score,
         "verdict": verdict,
