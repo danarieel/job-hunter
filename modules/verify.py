@@ -193,19 +193,31 @@ async def check_config_loads(report: VerificationReport) -> CheckResult:
 
 @timed_check("database_path_writable")
 async def check_database_path_writable(report: VerificationReport) -> CheckResult:
-    """Check writability using a unique temporary file without touching user data."""
-    db_path = Path(config.DB_PATH)
+    """Check directory writability without creating or changing the database path."""
+    db_path = Path(config.DB_PATH).expanduser()
+    if not db_path.parent.is_dir():
+        return CheckResult(
+            "database_path_writable",
+            False,
+            "Database parent directory does not exist; verification did not create it",
+        )
     try:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", prefix=".job-hunter-write-test-",
-            dir=db_path.parent, delete=True,
+            mode="w",
+            encoding="utf-8",
+            prefix=".job-hunter-write-test-",
+            dir=db_path.parent,
+            delete=True,
         ) as test_file:
             test_file.write("test")
             test_file.flush()
         return CheckResult("database_path_writable", True, "Database directory is writable")
     except OSError as exc:
-        return CheckResult("database_path_writable", False, f"Database directory is not writable: {exc}")
+        return CheckResult(
+            "database_path_writable",
+            False,
+            f"Database directory is not writable: {security.mask_text(str(exc))}",
+        )
 
 
 # ============================================================
