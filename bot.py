@@ -368,7 +368,9 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         if not db:
             await m.answer("База данных не инициализирована.")
             return
-        db.set_status(parts[1], "approved")
+        if not db.set_status(parts[1], "approved"):
+            await m.answer("Вакансия не найдена.")
+            return
         await m.answer(f"Вакансия {_esc(parts[1])} → <b>approved</b>", parse_mode="HTML")
         # Generate personalised cover letter on approval (deep eval on demand)
         vac = db.get_vacancy_by_id(parts[1]) if hasattr(db, "get_vacancy_by_id") else None
@@ -390,7 +392,9 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         if not db:
             await m.answer("База данных не инициализирована.")
             return
-        db.set_status(parts[1], "skipped")
+        if not db.set_status(parts[1], "skipped"):
+            await m.answer("Вакансия не найдена.")
+            return
         await m.answer(f"Вакансия {_esc(parts[1])} → <b>skipped</b>", parse_mode="HTML")
 
     @dispatcher.message(Command("menu"))
