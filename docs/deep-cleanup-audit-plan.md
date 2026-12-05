@@ -1,67 +1,57 @@
-# Deep Cleanup Audit Plan
+# Deep Cleanup Audit Report
 
-## Scope
+**Audit baseline:** `main` at `1e91c3b`  
+**Working branch:** `refactor/deep-cleanup`  
+**Last documentation review:** 2026-12-05
 
-Audit the current `main` baseline for privacy, credential handling, data safety, correctness, maintainability, tests, deployment, and documentation.
+## Scope and completed work
 
-## Findings confirmed during the initial pass
+- [x] Replace personalized resume/profile content in `.env.example` with neutral placeholders.
+- [x] Expand Git and Docker ignore rules for environment files, credentials, private keys, SQLite files and sidecars, backups, logs, exports, and client sessions.
+- [x] Add recursive secret and PII redaction for structured payloads, byte strings, opaque objects, labeled identity fields, addresses, email addresses, and common phone formats.
+- [x] Add synthetic regression tests for redaction boundaries, malformed payloads, rejection reasons, and repository artifact detection.
+- [x] Add a Git-path hygiene scanner covering tracked files and paths in reachable Git history.
+- [x] Harden SQLite identifier validation, restrictive file permissions, atomic cross-table deduplication, rejection metadata redaction, and in-memory database lifecycle.
+- [x] Remove duplicate legacy collectors and route harvesting through source adapters.
+- [x] Harden LLM provider selection and response validation; defer affected vacancies when a provider fails.
+- [x] Restrict Telegram actions to the configured private owner chat; escape HTML and validate source URLs.
+- [x] Stop exposing resume contents and numeric chat identifiers in bot settings.
+- [x] Pin direct Python dependencies and container images; run application containers as non-root.
+- [x] Use named volumes for SQLite/session data and Ollama models; keep Ollama loopback-bound on the host.
+- [x] Add CI for Python 3.10 and 3.12, Ruff, compilation, pytest, repository hygiene, pip-audit, Compose validation, application image build, and Gitleaks.
+- [x] Align README, environment template, local verification script, Makefile, and in-bot troubleshooting text with current behavior.
 
-- [ ] Correct misspelled and incomplete SQLite/session ignore patterns.
-- [ ] Replace personalized resume data in `.env.example` with synthetic placeholders.
-- [ ] Expand secret and PII redaction; test nested payloads, headers, URLs, Unicode, and malformed input.
-- [ ] Prevent diagnostics from logging credential-bearing request URLs or exception payloads.
-- [ ] Remove machine-specific database defaults and make deduplication atomic.
-- [ ] Pin container images, run the app as non-root, and use persistent data volumes safely.
-- [ ] Expand CI with compile, lint/format, tests, Compose validation, and repository secret scanning.
-- [ ] Review parsing boundaries, asynchronous cancellation, retries, and concurrent operations.
-- [ ] Align README and environment documentation with actual runtime behavior.
+## Validation evidence
 
-## Execution phases
+The branch-head CI run `47459392538` completed successfully for commit `1920cf63` before the final documentation-only and verification-script updates. Both Python matrix jobs passed all steps: dependency installation, Ruff, compile, pytest, repository path audit, pip-audit, Docker Compose validation, and application image build. The separate Gitleaks history scan also passed.
 
-1. **Privacy and repository hygiene:** inspect tracked files and reachable Git history for secrets, personal data, and database/session artifacts. Do not copy secret values into reports. Add synthetic redaction tests.
-2. **Data and runtime reliability:** harden SQLite transactions, input validation, API response parsing, timeout handling, and concurrency.
-3. **Architecture and maintainability:** remove duplication and dead code, improve module boundaries, naming, typing, and test isolation.
-4. **Infrastructure and documentation:** harden Docker/Compose, CI, dependency and image pinning, operational instructions, backup/restore guidance.
+A new CI run is required for the final branch head after the documentation and tooling changes in this PR.
 
-## Validation gates
+## Privacy and Git-history limitations
 
-Run `python -m compileall`, `python -m pytest`, Ruff checks, and `docker compose config --quiet` where the execution environment supports them. Add targeted synthetic tests for each fixed regression. Record checks that require external credentials or a deployment host as manual operational checks.
+- No tracked SQLite databases, SQL dumps, database backups, Telethon sessions, or private-key files were found in the reviewed reachable `main` history paths.
+- Historical versions of `.env.example` contained personalized resume/profile information. The current template is sanitized, but those historical blobs remain reachable from the base branch.
+- Gitleaks scans for secret patterns; it does not identify arbitrary personal information. Removing historical PII requires a separately coordinated Git history rewrite and force-push. This PR does not rewrite `main`.
+- Redaction is defense in depth, not complete anonymization. Arbitrary names and all personal details in free text cannot be reliably detected. Treat resumes, vacancy content, SQLite files, backups, and logs as personal data.
 
-## Safety constraints
+## Source and service constraints
 
-- Work only on `refactor/deep-cleanup`, based on the audited `main` commit.
-- Never modify `main`.
-- Never delete user data, SQLite databases, or Docker volumes.
-- Never commit secrets, real personal data, production dumps, or authenticated sessions.
-- Keep the pull request in draft until implementation and validation are complete.
+- hh.ru is the default vacancy source. Public access depends on API availability and rate limits; OAuth client credentials are optional for supported flows.
+- Telegram channel collection is opt-in and requires Telethon API credentials plus an existing authorized session.
+- Habr Career collection is intentionally disabled. Its published API terms require application activation and OAuth 2.0, user-initiated requests, and prohibit persistent storage of information materials except narrow temporary technical caching. The current application persists vacancies in SQLite, so an automatic collector is not enabled. See the [official API terms](https://career.habr.com/info/legal/api_rules) and [API documentation](https://career.habr.com/info/api).
 
+## Remaining operational checks
 
-## Audit evidence and limitations
+These checks require the operator's own credentials or deployment host and are not represented as CI successes:
 
-### Git history review
+1. Run a real hh.ru → configured LLM → SQLite → private Telegram delivery smoke test.
+2. If using local Ollama, pull the configured model and verify inference through the Compose profile.
+3. Back up and restore the named data volumes on the target host before production use.
+4. Decide separately whether to coordinate removal of historical PII from the base Git history.
 
-- Reviewed the reachable commit list on the audited `main` baseline and inspected changed paths across its 22 commits.
-- No tracked SQLite databases, database dumps, SQL exports, Telethon session files, private-key files, or backup artifacts were found by the historical path review.
-- Historical revisions of `.env.example` did contain personalized resume/profile information. The current branch replaces it with neutral empty values, but the old blob remains reachable from `main` history.
-- Gitleaks passed on an intermediate cleanup revision. The final branch-head scan is still required after the latest commits.
-- Secret scanning does not detect arbitrary personal information. A complete history purge would require a coordinated history rewrite and force-push of the affected base branch, which is intentionally outside this branch-only cleanup.
+## Safety constraints observed
 
-### Additional issues found during validation
-
-- A regression test exposed that the plain English `Address:` label was not included in the PII label matcher. The matcher now covers plain, home, residential, and mailing address labels.
-- Non-JSON payload objects and byte strings could bypass recursive redaction before serialization. They are now converted to masked text, and regression coverage was added.
-- Bot help text still described the removed `/start` chat-ID enrollment and claimed that missing hh.ru OAuth credentials trigger demo vacancies. The help text now matches the configured private-chat model and current source behavior.
-
-### Current validation status
-
-- Ruff and compile checks passed on the revision before the address-redaction regression was fixed.
-- The Python 3.12 test job exposed that regression (59 passed, 1 failed); the implementation and test were corrected in subsequent commits.
-- The latest branch-head CI run must complete before this phase can be marked green.
-- Credential-backed integration checks and deployment-host backup/restore checks remain manual operational gates.
-
-
-### Follow-up regression findings
-
-- Rejection comments were redacted in the feedback table but were also copied into the rejected-vacancy reason field without redaction. Both direct rejection insertion and active-vacancy rejection now sanitize and bound reason text.
-- The explicit `:memory:` SQLite mode opened a fresh isolated database for each operation. It now uses a shared in-memory URI held alive by an anchor connection, with an explicit close method and a persistence regression test.
-- Address masking now consumes the full labeled value through commas, stopping at line/field boundaries so salary ranges remain intact.
+- All changes are isolated on `refactor/deep-cleanup` and proposed through a draft pull request.
+- No changes were made directly to `main`.
+- No runtime databases, Docker volumes, or user data were deleted.
+- No production dumps, credentials, or authenticated sessions were committed.
