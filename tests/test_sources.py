@@ -270,3 +270,28 @@ async def test_telegram_source_never_starts_interactive_login(monkeypatch, tmp_p
     vacancies = await source.fetch_vacancies("synthetic_channel")
 
     assert vacancies == []
+
+
+
+@pytest.mark.asyncio
+async def test_cancelled_half_open_source_request_releases_probe_slot() -> None:
+    class BlockingSource(BaseSource):
+        SOURCE_KEY = "blocking"
+
+        async def fetch_vacancies(self, query, page=0, per_page=50, **extra_params):
+            await asyncio.Event().wait()
+            return []
+
+    source = BlockingSource(rate_limit=100)
+    await source.circuit.record_failure()
+    await asyncio.sleep(0.02)
+
+    async with source:
+        task = asyncio.create_task(source.search("synthetic"))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert await source.circuit.can_execute() is True
+    assert await source.circuit.can_execute() is False
