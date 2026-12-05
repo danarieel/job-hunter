@@ -1,4 +1,5 @@
 """Tests for repository path hygiene checks."""
+
 from __future__ import annotations
 
 import importlib.util
