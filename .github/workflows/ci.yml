@@ -40,7 +40,7 @@ jobs:
       - name: Repository artifact path audit
         run: python scripts/check_repository_hygiene.py
       - name: Dependency audit
-        run: pip-audit -r requirements.txt
+        run: pip-audit -r requirements-dev.txt
       - name: Validate Docker Compose
         run: |
           cp .env.example .env
