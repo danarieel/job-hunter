@@ -78,3 +78,52 @@ def test_stats(db):
     stats = db.stats()
     assert stats.get("new") == 1
     assert stats.get("approved") == 1
+
+
+
+def test_rejected_vacancy_cannot_be_reinserted_as_active(db):
+    vacancy = {
+        "id": "rejected-unique",
+        "source": "hh",
+        "title": "DevOps",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/1",
+    }
+
+    assert db.add_rejected(vacancy, reason="stage1") is True
+    assert db.is_seen("rejected-unique") is True
+    assert db.add_vacancy(vacancy) is False
+    assert db.get_unnotified() == []
+
+
+def test_active_vacancy_cannot_be_added_to_rejected_table(db):
+    vacancy = {
+        "id": "active-unique",
+        "source": "hh",
+        "title": "SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/2",
+    }
+
+    assert db.add_vacancy(vacancy) is True
+    assert db.add_rejected(vacancy, reason="stage1") is False
+    assert db.get_rejected() == []
+
+
+def test_concurrent_duplicate_inserts_are_atomic(db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    vacancy = {
+        "id": "concurrent-duplicate",
+        "source": "hh",
+        "title": "Platform Engineer",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/3",
+    }
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: db.add_vacancy(vacancy), range(16)))
+
+    assert results.count(True) == 1
+    assert results.count(False) == 15
+    assert len(db.get_unnotified()) == 1
