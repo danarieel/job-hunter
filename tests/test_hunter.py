@@ -184,3 +184,132 @@ async def test_resume_fetch_rejects_non_https_and_private_hosts(monkeypatch):
     assert await hunter._fetch_resume_text("http://example.test/resume") == "Synthetic fallback resume"
     assert await hunter._fetch_resume_text("https://127.0.0.1/resume") == "Synthetic fallback resume"
     assert await hunter._fetch_resume_text("https://localhost/resume") == "Synthetic fallback resume"
+
+
+@pytest.mark.asyncio
+async def test_openrouter_timeout_is_retried_and_reported_without_leaking_details():
+    import httpx
+
+    client = AsyncMock()
+    client.post.side_effect = httpx.ReadTimeout("synthetic timeout")
+
+    with (
+        patch("modules.hunter.config.OPENROUTER_MODEL_STAGE1", "synthetic-model"),
+        patch("modules.hunter.config.OPENROUTER_BASE_URL", "https://provider.example.test/v1"),
+        patch("modules.hunter.config.OPENROUTER_API_KEY", "synthetic-api-key"),
+        patch("modules.hunter.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(hunter.LLMResponseError, match="OpenRouter request failed"),
+    ):
+        await hunter._openrouter(client, "synthetic prompt", stage=1)
+
+    assert client.post.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_openrouter_rejects_malformed_structured_output():
+    client = AsyncMock()
+    response = type(
+        "FakeResponse",
+        (),
+        {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: {"choices": [{"message": {"content": "not-json"}}]},
+        },
+    )()
+    client.post.return_value = response
+
+    with (
+        patch("modules.hunter.config.OPENROUTER_MODEL_STAGE1", "synthetic-model"),
+        patch("modules.hunter.config.OPENROUTER_BASE_URL", "https://provider.example.test/v1"),
+        patch("modules.hunter.config.OPENROUTER_API_KEY", "synthetic-api-key"),
+        patch("modules.hunter.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(hunter.LLMResponseError),
+    ):
+        await hunter._openrouter(client, "synthetic prompt", stage=1)
+
+    assert client.post.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_ollama_unavailable_is_reported_as_provider_error():
+    import httpx
+
+    client = AsyncMock()
+    client.post.side_effect = httpx.ConnectError("synthetic Ollama outage")
+
+    with (
+        patch("modules.hunter.config.MODEL_STAGE1", "synthetic-local-model"),
+        patch("modules.hunter.config.OLLAMA_URL", "http://ollama.example.test/api/generate"),
+        patch("modules.hunter.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(hunter.LLMResponseError, match="Ollama request failed"),
+    ):
+        await hunter._ollama(client, "synthetic prompt", stage=1)
+
+    assert client.post.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_ollama_rejects_invalid_json_response():
+    client = AsyncMock()
+    response = type(
+        "FakeResponse",
+        (),
+        {
+            "raise_for_status": lambda self: None,
+            "json": lambda self: {"response": "{invalid"},
+        },
+    )()
+    client.post.return_value = response
+
+    with (
+        patch("modules.hunter.config.MODEL_STAGE1", "synthetic-local-model"),
+        patch("modules.hunter.config.OLLAMA_URL", "http://ollama.example.test/api/generate"),
+        patch("modules.hunter.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(hunter.LLMResponseError),
+    ):
+        await hunter._ollama(client, "synthetic prompt", stage=1)
+
+    assert client.post.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_stage1_keyword_filter_avoids_llm_call_for_obvious_mismatch():
+    client = AsyncMock()
+    with patch("modules.hunter._llm", new=AsyncMock()) as llm:
+        relevant = await hunter._stage1(
+            client,
+            {"title": "Sales Manager", "description": "Call-center operations"},
+        )
+
+    assert relevant is False
+    llm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_unpersisted_vacancy_is_not_evaluated_twice(db, monkeypatch):
+    from modules.sources import BaseSource, Vacancy, register_source
+
+    class DuplicateSource(BaseSource):
+        SOURCE_KEY = "duplicate-cycle-test"
+
+        async def fetch_vacancies(self, query, page=0, per_page=50, **extra_params):
+            vacancy = Vacancy(
+                id="duplicate-cycle-id",
+                source="duplicate-cycle-test",
+                title="Synthetic SRE",
+                employer="Synthetic Corp",
+                url="https://example.test/jobs/duplicate",
+            )
+            return [vacancy, vacancy]
+
+    register_source(DuplicateSource)
+    stage1 = AsyncMock(side_effect=hunter.LLMResponseError("synthetic provider outage"))
+    monkeypatch.setattr(hunter.config, "MAX_VACANCIES_PER_CYCLE", 10)
+    with (
+        patch("modules.hunter._stage1", new=stage1),
+        patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="")),
+    ):
+        assert await hunter.harvest_all_sources(db, sources=["duplicate-cycle-test"]) == 0
+
+    assert stage1.await_count == 1
+    assert db.is_seen("duplicate-cycle-id") is False
