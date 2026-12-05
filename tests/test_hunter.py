@@ -164,3 +164,57 @@ async def test_ollama_uses_stage_specific_model(monkeypatch):
 
     assert result == {"ok": True}
     assert client.post.call_args.kwargs["json"]["model"] == "model-stage-two"
+
+@pytest.mark.asyncio
+async def test_hh_authentication_refreshes_after_unauthorized_response(monkeypatch):
+    from unittest.mock import MagicMock
+    from modules.sources import hh as hh_module
+
+    monkeypatch.setattr(hh_module.config, "HH_ACCESS_TOKEN", "expired-token")
+    monkeypatch.setattr(hh_module.config, "HH_TOKEN_EXPIRES_AT", 0)
+    monkeypatch.setattr(hh_module.config, "HH_CLIENT_ID", "client-id")
+    monkeypatch.setattr(hh_module.config, "HH_CLIENT_SECRET", "client-secret")
+
+    unauthorized = MagicMock()
+    unauthorized.status_code = 401
+    success = MagicMock()
+    success.status_code = 200
+    success.json.return_value = {"items": []}
+    token_response = MagicMock()
+    token_response.json.return_value = {
+        "access_token": "refreshed-token",
+        "expires_in": 3600,
+    }
+
+    source = hh_module.HHSource()
+    source._client = AsyncMock()
+    source._client.get = AsyncMock(side_effect=[unauthorized, success])
+    source._client.post = AsyncMock(return_value=token_response)
+
+    assert await source.fetch_vacancies("DevOps") == []
+    assert source._client.get.await_count == 2
+    assert source._client.get.await_args_list[0].kwargs["headers"] == {
+        "Authorization": "Bearer expired-token"
+    }
+    assert source._client.get.await_args_list[1].kwargs["headers"] == {
+        "Authorization": "Bearer refreshed-token"
+    }
+
+
+@pytest.mark.asyncio
+async def test_harvest_compatibility_entry_uses_registered_pipeline(monkeypatch, db):
+    import main as app_main
+
+    monkeypatch.setattr(
+        app_main.hunter,
+        "harvest_all_sources",
+        AsyncMock(return_value=2),
+    )
+    monkeypatch.setattr(
+        app_main.tg_bot,
+        "send_pending_cards",
+        AsyncMock(return_value=2),
+    )
+
+    assert await app_main._one_harvest(db) == 2
+    app_main.hunter.harvest_all_sources.assert_awaited_once_with(db, ["all"])
