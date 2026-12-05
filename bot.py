@@ -340,7 +340,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             src = r.get("source", "")
             src_badge = f" [{_esc(src)}]" if src else ""
             text += (
-                f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score if score is not None else "—"})"
+                f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score if score is not None else '—'})"
                 f"\n  ID: {vid}"
                 f"\n  Вердикт: {verdict}"
                 f"\n  Письмо: {cl}"
@@ -431,7 +431,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             url = _esc(_safe_url(r.get("url"), r.get("source", "")))
             text += (
                 f"\n\n• <b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — {_esc(r['employer'])}\n"
-                f"  score={_score_value(r["score"]) if _score_value(r["score"]) is not None else "—"} · ID: <code>{_esc(str(r['id']))}</code>"
+                f"  score={_score_value(r['score']) if _score_value(r['score']) is not None else "—"} · ID: <code>{_esc(str(r['id']))}</code>"
             )
             if url:
                 text += f'\n  <a href="{url}">Ссылка</a>'
@@ -508,7 +508,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 line = (
                     f"\n\n<b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — "
                     f"{_esc(r['employer'])}\n"
-                    f"  Оценка: {_score_value(r["score"]) if _score_value(r["score"]) is not None else '—'}/10 · ID: <code>{_esc(str(r['id']))}</code>"
+                    f"  Оценка: {_score_value(r['score']) if _score_value(r['score']) is not None else '—'}/10 · ID: <code>{_esc(str(r['id']))}</code>"
                 )
                 if url:
                     line += f'\n  <a href="{url}">Ссылка</a>'
@@ -555,7 +555,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else "—"})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else '—'})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
@@ -589,7 +589,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else "—"})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else '—'})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
