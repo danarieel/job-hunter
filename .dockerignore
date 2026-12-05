@@ -36,3 +36,17 @@ docs/
 *.pfx
 README.md
 Makefile
+.envrc
+.secrets
+credentials.json
+service-account*.json
+.aws/
+.ssh/
+data/
+dumps/
+backups/
+exports/
+*.secret
+*.token
+*.sql
+*.old
