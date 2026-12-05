@@ -193,12 +193,16 @@ class BaseSource(abc.ABC):
         proxy: Optional[str] = None,
     ):
         self.rate_limiter = RateLimiter(
-            rate=rate_limit or self.RATE_LIMIT,
-            burst=burst or self.BURST,
+            rate=self.RATE_LIMIT if rate_limit is None else rate_limit,
+            burst=self.BURST if burst is None else burst,
         )
         self.circuit = CircuitBreaker()
-        self.timeout = timeout or self.TIMEOUT
-        self.max_retries = max_retries or self.MAX_RETRIES
+        self.timeout = self.TIMEOUT if timeout is None else timeout
+        self.max_retries = self.MAX_RETRIES if max_retries is None else max_retries
+        if self.timeout <= 0:
+            raise ValueError("timeout must be greater than zero")
+        if self.max_retries < 1:
+            raise ValueError("max_retries must be at least one")
         self._headers = {**self.DEFAULT_HEADERS, **(headers or {})}
         self._proxy = proxy
         self._client: Optional[httpx.AsyncClient] = None
@@ -231,11 +235,10 @@ class BaseSource(abc.ABC):
         per_page: int = 50,
         **extra_params,
     ) -> list[Vacancy]:
+        await self.rate_limiter.acquire()
         if not await self.circuit.can_execute():
             self._stats["circuit_open"] += 1
             raise CircuitOpenError(f"Circuit breaker open for {self.SOURCE_KEY}")
-
-        await self.rate_limiter.acquire()
 
         try:
             vacancies = await self._fetch_with_retry(query, page, per_page, **extra_params)
