@@ -49,6 +49,7 @@ id_ed25519
 *.bak
 
 # Telethon and other local client sessions
+.sessions/
 .tg_session*
 *.session
 *.session-journal
