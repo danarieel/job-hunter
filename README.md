@@ -77,14 +77,12 @@ OpenRouter is selected by default. If `USE_OPENROUTER=true` and the API key is m
 | `OPENROUTER_MODEL_STAGE2` | Model used for vacancy evaluation |
 | `OPENROUTER_TIMEOUT` | OpenRouter request timeout in seconds |
 | `SCORE_THRESHOLD` | Minimum accepted LLM score, from 1 to 10 |
-| `OLLAMA_URL` | Local Ollama generation endpoint |
 | `OLLAMA_URL` | Ollama `/api/generate` endpoint |
 | `OLLAMA_TIMEOUT` | Local LLM request timeout in seconds |
 | `MODEL_STAGE1`, `MODEL_STAGE2` | Local Ollama model names |
 | `DB_PATH` | SQLite database path |
 | `HARVEST_INTERVAL` | Harvest interval in seconds |
 | `MAX_VACANCIES_PER_CYCLE` | Maximum vacancies processed per cycle |
-| `SCORE_THRESHOLD` | Minimum LLM score required to keep a vacancy |
 | `HH_QUERIES` | Comma-separated hh.ru search terms |
 | `HH_EXPERIENCE` | hh.ru experience filter |
 | `HH_PER_PAGE`, `HH_MAX_PAGES` | hh.ru pagination limits |
