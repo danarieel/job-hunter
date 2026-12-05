@@ -138,3 +138,17 @@ def test_mask_text_redacts_local_phone_and_labeled_ip_without_masking_salary() -
     assert "202-555-0142" not in masked
     assert "203.0.113.10" not in masked
     assert "100 000 - 200 000 RUB" in masked
+
+
+
+def test_mask_text_redacts_signed_url_and_session_credentials() -> None:
+    text = (
+        "X-Amz-Signature=synthetic-signature; "
+        "session=synthetic-session-value; cookie=synthetic-cookie-value"
+    )
+
+    masked = mask_text(text)
+
+    assert "synthetic-signature" not in masked
+    assert "synthetic-session-value" not in masked
+    assert "synthetic-cookie-value" not in masked
