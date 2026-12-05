@@ -229,3 +229,10 @@ async def test_harvest_interval_is_validated(monkeypatch):
     assert app_main._parse_interval() == 900
     monkeypatch.setattr(app_main.config, "HARVEST_INTERVAL", "30")
     assert app_main._parse_interval() == 30
+
+@pytest.mark.asyncio
+async def test_llm_does_not_fall_back_to_ollama_when_openrouter_key_missing(monkeypatch):
+    monkeypatch.setattr(hunter.config, "USE_OPENROUTER", True)
+    monkeypatch.setattr(hunter.config, "OPENROUTER_API_KEY", "")
+    with pytest.raises(hunter.LLMResponseError, match="OPENROUTER_API_KEY"):
+        await hunter._llm(AsyncMock(), "prompt")
