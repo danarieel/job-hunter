@@ -6,8 +6,12 @@ services:
     container_name: job-hunter-bot
     env_file:
       - .env
+    environment:
+      DB_PATH: /data/job_hunter.sqlite
+      TELEGRAM_SESSION_PATH: /data/.tg_session
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
     volumes:
-      - ./job_hunter.sqlite:/app/job_hunter.sqlite
+      - job_hunter_data:/data
     restart: unless-stopped
     logging:
       driver: json-file
@@ -15,19 +19,24 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # Optional: local Ollama (only used when USE_OPENROUTER=false)
   ollama:
-    image: ollama/ollama:latest
+    build:
+      context: .
+      dockerfile: Dockerfile-ollama
+    image: job-hunter-ollama:0.40.21
     container_name: job-hunter-ollama
     profiles:
       - local-ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
-      - ollama_data:/root/.ollama
+      - ollama_data:/home/ollama/.ollama
     environment:
-      - OLLAMA_KEEP_ALIVE=24h
+      HOME: /home/ollama
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_MODELS: /home/ollama/.ollama/models
     restart: unless-stopped
 
 volumes:
+  job_hunter_data:
   ollama_data:
