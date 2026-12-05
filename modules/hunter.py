@@ -293,7 +293,6 @@ async def harvest_all_sources(db, sources=None):
     """Harvest from configured adapters, excluding unconfigured opt-in sources."""
     from modules.sources import get_source, list_sources
 
-    explicit_sources = sources is not None and "all" not in sources
     selected = list_sources() if sources is None else list(sources)
     if "all" in selected:
         selected = list_sources()
