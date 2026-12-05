@@ -403,3 +403,108 @@ async def test_source_search_rejects_invalid_pagination_and_adapter_result() -> 
     async with source:
         with pytest.raises(TypeError, match="non-list result"):
             await source.search("synthetic")
+
+
+@pytest.mark.asyncio
+async def test_hh_api_pagination_is_bounded_and_missing_fields_are_tolerated(monkeypatch):
+    import httpx
+
+    from modules.sources.hh import HHSource
+
+    requested = []
+
+    def handler(request):
+        requested.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {"id": "missing-fields-1", "name": "Synthetic SRE"},
+                    {"id": "missing-fields-2"},
+                ]
+            },
+        )
+
+    monkeypatch.setattr("configs.config.HH_ACCESS_TOKEN", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_ID", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_SECRET", "")
+    source = HHSource()
+    source._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        vacancies = await source.fetch_vacancies("DevOps", page=2, per_page=500)
+    finally:
+        await source._client.aclose()
+
+    assert requested[0].url.params["page"] == "2"
+    assert requested[0].url.params["per_page"] == "100"
+    assert [vacancy.id for vacancy in vacancies] == [
+        "hh:missing-fields-1",
+        "hh:missing-fields-2",
+    ]
+    assert vacancies[0].employer == ""
+    assert vacancies[1].title == ""
+
+
+@pytest.mark.asyncio
+async def test_hh_api_503_is_propagated_as_http_status_error(monkeypatch):
+    import httpx
+
+    from modules.sources.hh import HHSource
+
+    monkeypatch.setattr("configs.config.HH_ACCESS_TOKEN", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_ID", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_SECRET", "")
+    source = HHSource()
+    source._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(503, json={"description": "synthetic outage"})
+        )
+    )
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await source.fetch_vacancies("DevOps")
+    finally:
+        await source._client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_hh_api_rate_limit_is_classified_for_retry(monkeypatch):
+    import httpx
+
+    from modules.sources import RateLimitError
+    from modules.sources.hh import HHSource
+
+    monkeypatch.setattr("configs.config.HH_ACCESS_TOKEN", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_ID", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_SECRET", "")
+    source = HHSource()
+    source._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(429))
+    )
+    try:
+        with pytest.raises(RateLimitError):
+            await source.fetch_vacancies("DevOps")
+    finally:
+        await source._client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_hh_api_malformed_json_does_not_return_partial_vacancies(monkeypatch):
+    import httpx
+
+    from modules.sources.hh import HHSource
+
+    monkeypatch.setattr("configs.config.HH_ACCESS_TOKEN", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_ID", "")
+    monkeypatch.setattr("configs.config.HH_CLIENT_SECRET", "")
+    source = HHSource()
+    source._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, content=b"{not-json")
+        )
+    )
+    try:
+        with pytest.raises(ValueError):
+            await source.fetch_vacancies("DevOps")
+    finally:
+        await source._client.aclose()
