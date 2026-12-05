@@ -412,8 +412,8 @@ async def check_harvest_pipeline_mock(report: VerificationReport) -> CheckResult
             db = Database(str(Path(temp_dir) / "harvest.sqlite"))
             db.init()
             with (
-                patch("config.HH_QUERIES", ["DevOps"]),
-                patch("config.MAX_VACANCIES_PER_CYCLE", 20),
+                patch("configs.config.HH_QUERIES", ["DevOps"]),
+                patch("configs.config.MAX_VACANCIES_PER_CYCLE", 20),
                 patch(
                     "modules.sources.hh.HHSource.fetch_vacancies",
                     new=AsyncMock(return_value=fake_vacancies),
@@ -656,8 +656,8 @@ async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
             db = Database(str(Path(temp_dir) / "e2e.sqlite"))
             db.init()
             with (
-                patch("config.HH_QUERIES", ["DevOps"]),
-                patch("config.MAX_VACANCIES_PER_CYCLE", 20),
+                patch("configs.config.HH_QUERIES", ["DevOps"]),
+                patch("configs.config.MAX_VACANCIES_PER_CYCLE", 20),
                 patch(
                     "modules.sources.hh.HHSource.fetch_vacancies",
                     new=AsyncMock(return_value=fake_vacancies),
