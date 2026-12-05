@@ -140,14 +140,20 @@ def scrub_payload(obj: Any) -> Any:
         return [scrub_payload(item) for item in obj]
     if isinstance(obj, tuple):
         return tuple(scrub_payload(item) for item in obj)
+    if isinstance(obj, bytes):
+        return mask_text(obj.decode("utf-8", errors="replace"))
     if isinstance(obj, str):
         return mask_text(obj)
-    return obj
+    if obj is None or isinstance(obj, (bool, int, float)):
+        return obj
+    if isinstance(obj, (set, frozenset)):
+        return [scrub_payload(item) for item in obj]
+    return mask_text(str(obj))
 
 
 def scrub_json(payload: Any) -> str:
     """Serialize a redacted payload as Unicode-preserving JSON."""
-    return json.dumps(scrub_payload(payload), ensure_ascii=False, default=str)
+    return json.dumps(scrub_payload(payload), ensure_ascii=False)
 
 
 def extract_sensitive_keys(payload: Any) -> list[str]:
