@@ -167,6 +167,7 @@ class CircuitBreaker:
                 log.warning("Circuit breaker OPEN (half-open probe failed)")
                 return
             if self._state == "open":
+                self._last_failure = now
                 return
             self._failures += 1
             self._last_failure = now
