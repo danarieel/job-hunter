@@ -64,8 +64,8 @@ async def periodic_harvest(db: Database, interval: int = 900, sources: list[str]
     while True:
         try:
             await _one_harvest(db, sources=sources)
-        except Exception:
-            log.exception("Harvest loop error")
+        except Exception as exc:
+            log.error("Harvest loop error: %s", mask_text(str(exc)))
         log.info("Sleeping %ss until next harvest cycle", interval)
         await asyncio.sleep(interval)
 
@@ -116,12 +116,13 @@ async def _run_checks() -> None:
                 else:
                     log.warning("OpenRouter returned HTTP %s", resp.status_code)
         except Exception as e:
-            log.warning("Could not contact OpenRouter API: %s", e)
+            log.warning("Could not contact OpenRouter API: %s", mask_text(str(e)))
     else:
         try:
             import httpx
             async with httpx.AsyncClient() as tc:
-                r = await tc.get("http://localhost:11434/api/tags", timeout=5)
+                ollama_tags_url = config.OLLAMA_URL.rsplit("/api/", 1)[0] + "/api/tags"
+                r = await tc.get(ollama_tags_url, timeout=5)
                 r.raise_for_status()
                 data = r.json()
                 models = data.get("models", [])
