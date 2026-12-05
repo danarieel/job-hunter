@@ -70,7 +70,10 @@ _SECRET_PATTERNS = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"(?i)https?://[^\s/@:]+:[^\s/@]+@"),
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+    re.compile(
+        r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+        r"[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+    ),
 )
 _EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 _PHONE_PATTERN = re.compile(r"(?<!\w)\+?\d[\d().\s-]{7,}\d(?!\w)")
@@ -129,7 +132,7 @@ def extract_sensitive_keys(payload: Any) -> list[str]:
     def walk(obj: Any) -> None:
         if isinstance(obj, Mapping):
             for key, value in obj.items():
-                if _normalise_key(key) in SENSITIVE_KEYS | PII_KEYS:
+                if _normalise_key(key) in _NORMALISED_SENSITIVE_KEYS:
                     found.append(str(key))
                 walk(value)
         elif isinstance(obj, (list, tuple)):
