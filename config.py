@@ -85,7 +85,7 @@ TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID", "0") or "0")
 TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "")
 TELEGRAM_PHONE = os.getenv("TELEGRAM_PHONE", "")
 
-HARVEST_INTERVAL = int(os.getenv("HARVEST_INTERVAL", "900"))
+HARVEST_INTERVAL = os.getenv("HARVEST_INTERVAL", "900")
 
 # Max vacancies to process in one harvest cycle (prevent OOM / long runs)
 MAX_VACANCIES_PER_CYCLE = int(os.getenv("MAX_VACANCIES_PER_CYCLE", "20"))
