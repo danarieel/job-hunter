@@ -66,8 +66,8 @@ RESUME_TEXT = os.getenv("RESUME_TEXT", "")
 USE_OPENROUTER = os.getenv("USE_OPENROUTER", "true").lower() in ("1", "true", "yes")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
-OPENROUTER_MODEL_STAGE1 = os.getenv("OPENROUTER_MODEL_STAGE1", "nvidia/nemotron-3.5-lightning:free")
-OPENROUTER_MODEL_STAGE2 = os.getenv("OPENROUTER_MODEL_STAGE2", "nvidia/nemotron-3.5-lightning:free")
+OPENROUTER_MODEL_STAGE1 = os.getenv("OPENROUTER_MODEL_STAGE1", "nvidia/nemotron-3.5-lightning")
+OPENROUTER_MODEL_STAGE2 = os.getenv("OPENROUTER_MODEL_STAGE2", "nvidia/nemotron-3.5-lightning")
 OPENROUTER_TIMEOUT = _int_env("OPENROUTER_TIMEOUT", 300, minimum=1)
 
 # Optional Telegram channel source (requires Telethon API credentials and explicit opt-in).
