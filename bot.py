@@ -5,6 +5,7 @@ import asyncio
 import logging
 import sys
 from html import escape as html_escape
+from urllib.parse import urlsplit
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +32,7 @@ db: Optional[Database] = None
 
 # user_id -> vacancy_id awaiting a manual rejection comment
 pending_reject_comment: dict[int, str] = {}
+_send_pending_lock = asyncio.Lock()
 
 # current source mode for filtering (global default; can be overridden per user)
 current_source_mode: str = "all"
@@ -46,6 +48,18 @@ def _filter_by_source(rows: list, source: str) -> list[dict]:
 
 def _esc(s: str) -> str:
     return html_escape(str(s or ""), quote=True)
+
+
+def _safe_url(value: str) -> str:
+    """Allow only absolute HTTP(S) links in Telegram HTML cards."""
+    candidate = str(value or "").strip()
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        return "#"
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return "#"
+    return candidate
 
 
 def _is_authorized_chat(chat_id: int | str | None) -> bool:
@@ -201,7 +215,7 @@ def _format_card(v: dict) -> str:
     verdict = _esc2(v.get("verdict", "—"))
     cover_letter = _esc2(v.get("cover_letter", "—"))
     link_label = _esc2(link_label)
-    url = _esc(url)
+    url = _esc(_safe_url(url))
 
     if score >= 9:
         score_emoji = "🟢"
@@ -939,22 +953,23 @@ async def send_pending_cards() -> int:
     """Send all 'new' vacancies to the saved chat_id (fallback to config.TELEGRAM_CHAT_ID)."""
     if not db or not bot_instance:
         return 0
-    target = config.TELEGRAM_CHAT_ID
-    rows = db.get_unnotified()
-    sent = 0
-    for r in rows:
-        try:
-            await bot_instance.send_message(
-                chat_id=target,
-                text=_format_card(dict(r)),
-                parse_mode="HTML",
-                reply_markup=_vacancy_keyboard(r["id"]),
-            )
-            db.set_status(str(r["id"]), "sent")
-            sent += 1
-        except Exception as e:
-            log.warning("Failed to send card %s: %s", r["id"], e)
-    return sent
+    async with _send_pending_lock:
+        target = config.TELEGRAM_CHAT_ID
+        rows = db.get_unnotified()
+        sent = 0
+        for r in rows:
+            try:
+                await bot_instance.send_message(
+                    chat_id=target,
+                    text=_format_card(dict(r)),
+                    parse_mode="HTML",
+                    reply_markup=_vacancy_keyboard(r["id"]),
+                )
+                db.set_status(str(r["id"]), "sent")
+                sent += 1
+            except Exception as e:
+                log.warning("Failed to send card %s: %s", r["id"], e)
+        return sent
 
 
 async def _manual_harvest(chat_id: int) -> None:
