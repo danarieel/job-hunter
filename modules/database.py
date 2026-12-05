@@ -124,6 +124,7 @@ class Database:
 
     def is_seen(self, vacancy_id: str) -> bool:
         """Return whether an ID exists in either active or rejected vacancies."""
+        vacancy_id = self._validate_id(vacancy_id)
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -179,7 +180,7 @@ class Database:
 
     def add_rejected(self, data: dict, reason: str) -> bool:
         """Atomically add a rejected vacancy unless its ID is already known."""
-        vacancy_id = str(data["id"])
+        vacancy_id = self._validate_id(data.get("id"))
         now = _now()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -313,6 +314,7 @@ class Database:
 
     def reject_vacancy(self, vacancy_id: str, reason: str) -> bool:
         """Atomically move an active vacancy to the rejected table."""
+        vacancy_id = self._validate_id(vacancy_id)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
