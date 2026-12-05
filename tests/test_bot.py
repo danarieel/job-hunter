@@ -158,3 +158,18 @@ def test_format_card_escapes_untrusted_link_target() -> None:
     text = tg_bot._format_card(card)
     assert "href='#'" in text
     assert "javascript:" not in text
+
+def test_format_card_preserves_hh_api_url_and_prefixed_id() -> None:
+    card = {
+        "id": "hh:12345",
+        "source": "hh",
+        "title": "DevOps",
+        "employer": "Example",
+        "score": 8,
+        "verdict": "Relevant",
+        "cover_letter": "",
+        "url": "https://hh.ru/vacancy/12345?from=api",
+    }
+    text = tg_bot._format_card(card)
+    assert "https://hh.ru/vacancy/12345?from=api" in text
+    assert "hh:12345" not in text
