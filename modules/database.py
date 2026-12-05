@@ -60,46 +60,73 @@ def _now() -> str:
 
 
 class Database:
-    def __init__(self, path: PathLike = "/home/qbd/projects/job-hunter/job_hunter.sqlite"):
+    def __init__(self, path: PathLike = "job_hunter.sqlite"):
         self.path = str(path)
 
     # ── internals ────────────────────────────────────────────────
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self.path != ":memory:":
+            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA foreign_keys = ON")
         try:
             yield conn
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
     # ── public API ────────────────────────────────────────────────
     def init(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
 
     def is_seen(self, vacancy_id: str) -> bool:
+        """Return whether an ID exists in either active or rejected vacancies."""
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM vacancies WHERE id = ?", (vacancy_id,)
+                """
+                SELECT 1 FROM vacancies WHERE id = ?
+                UNION ALL
+                SELECT 1 FROM rejected_vacancies WHERE id = ?
+                LIMIT 1
+                """,
+                (vacancy_id, vacancy_id),
             ).fetchone()
         return row is not None
 
     def add_vacancy(self, data: dict, status: str = "new") -> bool:
-        """Insert a new vacancy. Returns False if id already exists (dedup)."""
-        if self.is_seen(str(data["id"])):
-            return False
+        """Atomically insert a vacancy unless its ID is already known."""
+        if status not in VALID_STATUSES:
+            raise ValueError(f"Invalid status: {status}")
+        vacancy_id = str(data["id"])
         now = _now()
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                """
+                SELECT 1 FROM vacancies WHERE id = ?
+                UNION ALL
+                SELECT 1 FROM rejected_vacancies WHERE id = ?
+                LIMIT 1
+                """,
+                (vacancy_id, vacancy_id),
+            ).fetchone()
+            if exists:
+                return False
             conn.execute(
                 """INSERT INTO vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, status, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(data["id"]),
+                    vacancy_id,
                     data.get("source", "hh"),
                     data.get("title", ""),
                     data.get("employer", ""),
@@ -116,18 +143,29 @@ class Database:
         return True
 
     def add_rejected(self, data: dict, reason: str) -> bool:
-        """Log a rejected vacancy. Returns False if id already exists."""
-        if self.is_seen(str(data["id"])) or self._is_rejected_seen(str(data["id"])):
-            return False
+        """Atomically add a rejected vacancy unless its ID is already known."""
+        vacancy_id = str(data["id"])
         now = _now()
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                """
+                SELECT 1 FROM vacancies WHERE id = ?
+                UNION ALL
+                SELECT 1 FROM rejected_vacancies WHERE id = ?
+                LIMIT 1
+                """,
+                (vacancy_id, vacancy_id),
+            ).fetchone()
+            if exists:
+                return False
             conn.execute(
                 """INSERT INTO rejected_vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, reason, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(data["id"]),
+                    vacancy_id,
                     data.get("source", "hh"),
                     data.get("title", ""),
                     data.get("employer", ""),
@@ -141,13 +179,6 @@ class Database:
                 ),
             )
         return True
-
-    def _is_rejected_seen(self, vacancy_id: str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM rejected_vacancies WHERE id = ?", (vacancy_id,)
-            ).fetchone()
-        return row is not None
 
     def get_rejected(self, limit: int = 50) -> list[sqlite3.Row]:
         """List recently rejected vacancies for review."""
@@ -238,22 +269,19 @@ class Database:
         return [row["comment"] for row in rows]
 
     def reject_vacancy(self, vacancy_id: str, reason: str) -> bool:
-        """
-        Move a vacancy from active to rejected with a custom reason.
-        Returns True if moved, False if not found / already rejected.
-        """
+        """Atomically move an active vacancy to the rejected table."""
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT * FROM vacancies WHERE id = ?", (vacancy_id,)
             ).fetchone()
-            if not row:
+            if row is None:
                 return False
-            # Check if already in rejected
-            if conn.execute(
+            exists = conn.execute(
                 "SELECT 1 FROM rejected_vacancies WHERE id = ?", (vacancy_id,)
-            ).fetchone():
+            ).fetchone()
+            if exists is not None:
                 return False
-            now = _now()
             conn.execute(
                 """INSERT INTO rejected_vacancies
                    (id, source, title, employer, url, description,
@@ -270,7 +298,7 @@ class Database:
                     row["verdict"],
                     row["cover_letter"] or "",
                     reason,
-                    now,
+                    _now(),
                 ),
             )
             conn.execute("DELETE FROM vacancies WHERE id = ?", (vacancy_id,))
