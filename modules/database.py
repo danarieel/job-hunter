@@ -160,7 +160,6 @@ class Database:
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
         vacancy_id = self._validate_id(data.get("id"))
-        safe_reason = mask_text(str(reason or "").strip())[:2000] or "unspecified"
         now = _now()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -200,6 +199,7 @@ class Database:
     def add_rejected(self, data: dict, reason: str) -> bool:
         """Atomically add a rejected vacancy unless its ID is already known."""
         vacancy_id = self._validate_id(data.get("id"))
+        safe_reason = mask_text(str(reason or "").strip())[:2000] or "unspecified"
         now = _now()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -244,18 +244,28 @@ class Database:
                 (limit,),
             ).fetchall()
 
-    def get_pending(self) -> list[sqlite3.Row]:
-        """List pending (new or sent) vacancies for status display / approval."""
+    def get_pending(self, limit: int = 100) -> list[sqlite3.Row]:
+        """List a bounded set of new or sent vacancies for status display."""
+        limit = self._validate_limit(limit, maximum=500)
         with self._connect() as conn:
             return conn.execute(
-                "SELECT * FROM vacancies WHERE status IN ('new','sent') ORDER BY score DESC"
+                """SELECT * FROM vacancies
+                   WHERE status IN ('new', 'sent')
+                   ORDER BY score DESC
+                   LIMIT ?""",
+                (limit,),
             ).fetchall()
 
-    def get_unnotified(self) -> list[sqlite3.Row]:
-        """List vacancies with status='new' that have not been sent yet."""
+    def get_unnotified(self, limit: int = 20) -> list[sqlite3.Row]:
+        """List a bounded batch of vacancies awaiting Telegram delivery."""
+        limit = self._validate_limit(limit, maximum=100)
         with self._connect() as conn:
             return conn.execute(
-                "SELECT * FROM vacancies WHERE status = 'new' ORDER BY score DESC"
+                """SELECT * FROM vacancies
+                   WHERE status = 'new'
+                   ORDER BY score DESC
+                   LIMIT ?""",
+                (limit,),
             ).fetchall()
 
     def get_vacancy_by_id(self, vacancy_id: str):
