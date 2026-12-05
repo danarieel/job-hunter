@@ -431,7 +431,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             url = _esc(_safe_url(r.get("url"), r.get("source", "")))
             text += (
                 f"\n\n• <b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — {_esc(r['employer'])}\n"
-                f"  score={_score_value(r['score']) if _score_value(r['score']) is not None else "—"} · ID: <code>{_esc(str(r['id']))}</code>"
+                f"  score={_score_value(r['score']) if _score_value(r['score']) is not None else '—'} · ID: <code>{_esc(str(r['id']))}</code>"
             )
             if url:
                 text += f'\n  <a href="{url}">Ссылка</a>'
