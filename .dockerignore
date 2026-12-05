@@ -1,4 +1,6 @@
 .git/
+.gitignore
+.dockerignore
 .github/
 .venv/
 venv/
@@ -10,6 +12,7 @@ __pycache__/
 .coverage
 htmlcov/
 tests/
+requirements-dev.txt
 docs/
 .env*
 *.sqlite
