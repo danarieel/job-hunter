@@ -131,16 +131,24 @@ async def _run_checks() -> None:
         except Exception as e:
             log.warning("Ollama not reachable (is docker compose up?): %s", e)
 
-    # HH token presence
+    # HH API authentication and reachability
     try:
-        from modules.hunter import _get_hh_token
-        tok = await _get_hh_token()
-        if tok:
-            log.info("HH env token is present (will use unless revoked)")
-        else:
-            log.warning("HH token not available – hh.ru harvest will return 0 until token is set")
+        from modules.sources import get_source
+
+        async with get_source("hh") as source:
+            headers = await source._auth_headers()
+            if headers is None:
+                log.warning("HH credentials are not configured")
+            else:
+                response = await source._client.get(
+                    f"{source.BASE_URL}/vacancies",
+                    params={"per_page": 1, "page": 0},
+                    headers=headers,
+                )
+                response.raise_for_status()
+                log.info("HH API authentication and connectivity are OK")
     except Exception as e:
-        log.warning("HH token check failed: %s", e)
+        log.warning("HH API check failed: %s", e)
 
 
 async def main(args: argparse.Namespace | None = None) -> None:
