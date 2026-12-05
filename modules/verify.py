@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import httpx
+
 # Ensure project root in path
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -53,7 +55,9 @@ class VerificationReport:
     def add(self, result: CheckResult) -> None:
         self.checks.append(result)
         status = "✅ PASS" if result.passed else "❌ FAIL"
-        log.info(f"{status} | {result.name} ({result.duration_ms:.1f}ms) | {result.message}")
+        result.message = security.mask_text(result.message)
+        result.details = security.scrub_payload(result.details)
+        log.info("%s | %s (%.1fms) | %s", status, result.name, result.duration_ms, result.message)
 
     @property
     def passed(self) -> bool:
@@ -127,7 +131,7 @@ def timed_check(name: str) -> Callable:
                     report.add(CheckResult(name, bool(result), str(result), duration))
             except Exception as e:
                 duration = (time.time() - start) * 1000
-                report.add(CheckResult(name, False, f"Exception: {e}", duration))
+                report.add(CheckResult(name, False, f"Exception: {security.mask_text(str(e))}", duration))
         return wrapper
     return decorator
 
@@ -146,15 +150,32 @@ async def check_env_file(report: VerificationReport) -> CheckResult:
 
 @timed_check("required_env_vars")
 async def check_required_env_vars(report: VerificationReport) -> CheckResult:
-    required = [
-        "TELEGRAM_BOT_TOKEN",
-        "TELEGRAM_CHAT_ID",
-        "OPENROUTER_API_KEY",
-    ]
-    missing = [v for v in required if not os.getenv(v)]
+    required = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]
+    missing = [name for name in required if not os.getenv(name)]
     if missing:
-        return CheckResult("required_env_vars", False, f"Missing required env vars: {', '.join(missing)}")
-    return CheckResult("required_env_vars", True, "All required env vars present")
+        return CheckResult(
+            "required_env_vars",
+            False,
+            f"Missing required env vars: {', '.join(missing)}",
+        )
+    try:
+        if int(config.TELEGRAM_CHAT_ID) <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        return CheckResult(
+            "required_env_vars",
+            False,
+            "TELEGRAM_CHAT_ID must be a positive private-chat ID",
+        )
+    if config.USE_OPENROUTER and not config.OPENROUTER_API_KEY:
+        return CheckResult(
+            "required_env_vars",
+            False,
+            "OPENROUTER_API_KEY is required when USE_OPENROUTER=true",
+        )
+    if not config.USE_OPENROUTER and not config.OLLAMA_URL:
+        return CheckResult("required_env_vars", False, "OLLAMA_URL is required for local inference")
+    return CheckResult("required_env_vars", True, "Required runtime configuration is present")
 
 
 @timed_check("config_loads")
@@ -439,7 +460,7 @@ async def check_security_mask_text(report: VerificationReport) -> CheckResult:
         masked = security.mask_text(text)
         assert "abc123def456" not in masked
         assert "[REDACTED]" in masked
-        assert "xyz789" in masked  # partial value remains after scheme redaction
+        assert "xyz789" not in masked
         assert "api_key=secret123" not in security.mask_text("api_key=secret123")
         return CheckResult("security_mask_text", True, "mask_text replaces token patterns in free text")
     except Exception as e:
@@ -465,58 +486,70 @@ async def check_security_extract_keys(report: VerificationReport) -> CheckResult
 
 @timed_check("llm_openrouter_connectivity")
 async def check_openrouter_connectivity(report: VerificationReport) -> CheckResult:
-    if not os.getenv("OPENROUTER_API_KEY"):
+    if not config.USE_OPENROUTER:
+        return CheckResult("llm_openrouter_connectivity", True, "Skipped (local provider selected)")
+    if not config.OPENROUTER_API_KEY:
+        return CheckResult("llm_openrouter_connectivity", False, "OPENROUTER_API_KEY is missing")
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.get(
+                f"{config.OPENROUTER_BASE_URL}/models",
+                headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                raise ValueError("OpenRouter returned an invalid models response")
+        return CheckResult("llm_openrouter_connectivity", True, "OpenRouter API is reachable")
+    except Exception as exc:
         return CheckResult(
             "llm_openrouter_connectivity",
-            True,
-            "Skipped (no OPENROUTER_API_KEY)",
-            details={"skipped": True},
+            False,
+            f"OpenRouter connectivity failed: {security.mask_text(str(exc))}",
         )
-    try:
-        from modules.hunter import _openrouter
-        client = await _openrouter._create_client()
-        await client.close()
-        return CheckResult("llm_openrouter_connectivity", True, "OpenRouter client creates successfully")
-    except Exception as e:
-        return CheckResult("llm_openrouter_connectivity", False, f"OpenRouter connectivity failed: {e}")
 
 
 @timed_check("llm_ollama_connectivity")
 async def check_ollama_connectivity(report: VerificationReport) -> CheckResult:
+    if config.USE_OPENROUTER:
+        return CheckResult("llm_ollama_connectivity", True, "Skipped (OpenRouter selected)")
+    tags_url = config.OLLAMA_URL.rsplit("/api/", 1)[0] + "/api/tags"
     try:
-        import aiohttp
-        url = os.getenv("OLLAMA_HOST", "http://localhost:11434")
-        timeout = aiohttp.ClientTimeout(total=3)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(f"{url}/api/tags") as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    models = [m["name"] for m in data.get("models", [])]
-                    return CheckResult("llm_ollama_connectivity", True, f"Ollama reachable, models: {models}")
-                else:
-                    return CheckResult("llm_ollama_connectivity", False, f"Ollama returned {resp.status}")
-    except Exception as e:
-        return CheckResult("llm_ollama_connectivity", False, f"Ollama not reachable: {e} (ok if not using local LLM)")
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.get(tags_url)
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("models", []), list):
+                raise ValueError("Ollama returned an invalid models response")
+            models = [str(model.get("name", "")) for model in payload.get("models", []) if isinstance(model, dict)]
+        return CheckResult("llm_ollama_connectivity", True, f"Ollama reachable, models: {models}")
+    except Exception as exc:
+        return CheckResult(
+            "llm_ollama_connectivity",
+            False,
+            f"Ollama not reachable: {security.mask_text(str(exc))}",
+        )
 
 
 @timed_check("hh_api_connectivity")
 async def check_hh_api(report: VerificationReport) -> CheckResult:
     try:
-        import aiohttp
-        timeout = aiohttp.ClientTimeout(total=5)
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get("https://api.hh.ru/vacancies?per_page=1") as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    return CheckResult(
-                        "hh_api_connectivity",
-                        True,
-                        f"HH API reachable, found {data.get('found', '?')} vacancies",
-                    )
-                else:
-                    return CheckResult("hh_api_connectivity", False, f"HH API returned {resp.status}")
-    except Exception as e:
-        return CheckResult("hh_api_connectivity", False, f"HH API unreachable: {e}")
+        from modules.sources import get_source
+
+        source = get_source("hh")
+        async with source:
+            vacancies = await source.search("DevOps", per_page=1)
+        return CheckResult(
+            "hh_api_connectivity",
+            True,
+            f"HH API reachable, returned {len(vacancies)} sample vacancies",
+        )
+    except Exception as exc:
+        return CheckResult(
+            "hh_api_connectivity",
+            False,
+            f"HH API unreachable: {security.mask_text(str(exc))}",
+        )
 
 
 # ============================================================
@@ -527,23 +560,45 @@ async def check_hh_api(report: VerificationReport) -> CheckResult:
 async def check_bot_imports(report: VerificationReport) -> CheckResult:
     try:
         import bot
-        # Verify key functions exist
-        assert hasattr(bot, "setup"), "bot missing setup"
-        assert hasattr(bot, "send_pending_cards"), "bot missing send_pending_cards"
-        assert hasattr(bot, "cmd_start"), "bot missing cmd_start"
-        return CheckResult("bot_imports", True, "Bot module imports successfully")
-    except Exception:
-        # If import fails (e.g. no Telegram config), that's OK for autonomous verification
-        return CheckResult("bot_imports", True, "Bot module import handled (non-critical)")
 
+        assert callable(bot.setup)
+        assert callable(bot.send_pending_cards)
+        assert callable(bot._format_card)
+        assert callable(bot.OwnerMiddleware)
+        return CheckResult("bot_imports", True, "Bot handlers and security middleware import successfully")
+    except Exception as exc:
+        return CheckResult(
+            "bot_imports",
+            False,
+            f"Bot import check failed: {security.mask_text(str(exc))}",
+        )
 
 
 @timed_check("bot_card_formatting")
 async def check_bot_card_formatting(report: VerificationReport) -> CheckResult:
     try:
-        return CheckResult("bot_card_formatting", True, "Bot card formatting logic available")
-    except Exception as e:
-        return CheckResult("bot_card_formatting", False, f"Card formatting check failed: {e}")
+        import bot
+
+        rendered = bot._format_card({
+            "id": "hh:123",
+            "source": "hh",
+            "title": "<script>alert(1)</script>",
+            "employer": "Synthetic Corp",
+            "score": 8,
+            "verdict": "Synthetic verdict",
+            "cover_letter": "Synthetic letter",
+            "url": "https://hh.ru/vacancy/123",
+        })
+        assert "<script>" not in rendered
+        assert "&lt;script&gt;" in rendered
+        assert 'href="https://hh.ru/vacancy/123"' in rendered
+        return CheckResult("bot_card_formatting", True, "HTML is escaped and source URL is validated")
+    except Exception as exc:
+        return CheckResult(
+            "bot_card_formatting",
+            False,
+            f"Card formatting check failed: {security.mask_text(str(exc))}",
+        )
 
 
 # ============================================================
