@@ -191,13 +191,16 @@ class BaseSource(abc.ABC):
         headers: Optional[dict] = None,
         proxy: Optional[str] = None,
     ):
-        self.rate_limiter = RateLimiter(
-            rate=rate_limit or self.RATE_LIMIT,
-            burst=burst or self.BURST,
-        )
+        effective_rate = self.RATE_LIMIT if rate_limit is None else rate_limit
+        effective_burst = self.BURST if burst is None else burst
+        self.timeout = self.TIMEOUT if timeout is None else timeout
+        self.max_retries = self.MAX_RETRIES if max_retries is None else max_retries
+        if self.timeout <= 0:
+            raise ValueError("timeout must be greater than zero")
+        if self.max_retries < 1:
+            raise ValueError("max_retries must be at least one")
+        self.rate_limiter = RateLimiter(rate=effective_rate, burst=effective_burst)
         self.circuit = CircuitBreaker()
-        self.timeout = timeout or self.TIMEOUT
-        self.max_retries = max_retries or self.MAX_RETRIES
         self._headers = {**self.DEFAULT_HEADERS, **(headers or {})}
         self._proxy = proxy
         self._client: Optional[httpx.AsyncClient] = None
@@ -210,6 +213,8 @@ class BaseSource(abc.ABC):
         }
 
     async def __aenter__(self) -> "BaseSource":
+        if self._client is not None:
+            await self._client.aclose()
         self._client = httpx.AsyncClient(
             timeout=self.timeout,
             proxy=self._proxy,
@@ -221,6 +226,7 @@ class BaseSource(abc.ABC):
     async def __aexit__(self, *exc) -> None:
         if self._client:
             await self._client.aclose()
+            self._client = None
 
     async def search(
         self,
@@ -261,7 +267,11 @@ class BaseSource(abc.ABC):
             wait=wait_exponential_jitter(initial=1, max=30),
             stop=stop_after_attempt(self.max_retries),
             retry=retry_if_exception_type((httpx.RequestError, httpx.HTTPStatusError, RateLimitError)),
-            before_sleep=before_sleep_log(log, logging.WARNING),
+            before_sleep=lambda state: log.warning(
+                "Retrying source %s (attempt %d)",
+                self.SOURCE_KEY,
+                state.attempt_number,
+            ),
             reraise=True,
         )
         async def _do() -> list[Vacancy]:
