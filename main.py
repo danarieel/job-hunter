@@ -178,20 +178,32 @@ async def main(sources: list[str] | None = None) -> None:
     # errors), so we must NOT wrap it in wait_for — cancelling the task would tear
     # down the polling loop.
     poll_task = asyncio.create_task(dp.start_polling(bot, drop_pending_updates=True))
-    await asyncio.sleep(3)  # give session time to initialize
+    periodic_task: asyncio.Task | None = None
+    try:
+        await asyncio.sleep(3)
+        if poll_task.done():
+            await poll_task
+            raise RuntimeError("Telegram polling stopped before the first harvest")
 
-    # Run immediate harvest on start (visible right away)
-    added = await _one_harvest(db, sources=sources)
-    if added:
-        log.info("Initial harvest added %d new vacancies – cards will appear in Telegram", added)
+        added = await _one_harvest(db, sources=sources)
+        if added:
+            log.info("Initial harvest added %d vacancies", added)
 
-    # Launch continuous harvesting in background
-    env_interval = _parse_interval()
-    log.info("Starting background harvest every %s seconds", env_interval)
-    asyncio.create_task(periodic_harvest(db, env_interval, sources=sources))
+        interval = _parse_interval()
+        log.info("Starting background harvest every %s seconds", interval)
+        periodic_task = asyncio.create_task(
+            periodic_harvest(db, interval, sources=sources)
+        )
+        await poll_task
+    finally:
+        tasks = [task for task in (periodic_task, poll_task) if task is not None]
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await bot.session.close()
 
-    # Keep running
-    await poll_task
 
 
 if __name__ == "__main__":
