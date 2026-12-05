@@ -45,10 +45,7 @@ async def _one_harvest(db: Database, sources: list[str] | None = None) -> int:
     """Run a single harvest cycle, log details, return number of added vacancies."""
     try:
         log.info("Starting harvest cycle (sources=%s)...", sources or "all")
-        if sources is not None:
-            added = await hunter.harvest_all_sources(db, sources)
-        else:
-            added = await hunter.harvest(db)
+        added = await hunter.harvest_all_sources(db, sources or ["all"])
         sent = await tg_bot.send_pending_cards()
         log.info("Harvest done: added %d new, sent %d cards to Telegram", added, sent)
         return added
@@ -148,6 +145,11 @@ async def main(args: argparse.Namespace | None = None) -> None:
     by the module entry point instead of relying on a module-global variable.
     """
     sources = args.sources if args is not None else None
+    if sources and "habr" in sources:
+        raise SystemExit(
+            "Habr Career API requests must be explicitly user-initiated; "
+            "use --once --sources habr instead of the recurring bot."
+        )
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
     try:
