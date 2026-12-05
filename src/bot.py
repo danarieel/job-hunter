@@ -246,7 +246,7 @@ def _format_card(v: dict) -> str:
         link_label = "Ссылка"
         src_badge = ""
 
-    if isinstance(url, str) and len(url) > 700:
+    if isinstance(url, str) and len(_esc(url)) > 700:
         url = ""
 
     score = _score_value(v.get("score"))

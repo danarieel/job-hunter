@@ -66,3 +66,17 @@ def test_card_formatting_stays_within_telegram_message_limit() -> None:
     assert len(card) < 4_096
     assert "https://hh.ru/vacancy/" not in card
     assert card.count("<b>") == card.count("</b>")
+
+    expanded_url = "https://hh.ru/vacancy/1?" + "&".join(["a=1"] * 150)
+    escaped_url_card = telegram_bot._format_card(
+        {
+            "id": "hh:escaped-url",
+            "source": "hh",
+            "title": "Synthetic role",
+            "employer": "Example Systems",
+            "url": expanded_url,
+            "score": 8,
+            "verdict": "Synthetic match",
+        }
+    )
+    assert "https://hh.ru/vacancy/" not in escaped_url_card

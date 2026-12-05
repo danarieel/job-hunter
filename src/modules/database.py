@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS vacancies (
     score          INTEGER,
     verdict        TEXT,
     cover_letter  TEXT,
-    status         TEXT NOT NULL DEFAULT 'new',  -- new | sent | approved | skipped
+    status         TEXT NOT NULL DEFAULT 'new',  -- new | sending | sent | approved | skipped
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
     notification_claimed_at TEXT,
