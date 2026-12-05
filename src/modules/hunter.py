@@ -219,6 +219,7 @@ async def _stage2(
     vacancy: dict,
     resume: str | None = None,
     feedback: list[str] | None = None,
+    generate_cover_letter: bool = True,
 ) -> dict:
     """Deep evaluation: score + verdict + cover letter. Injects user feedback as in-context learning.
 
@@ -236,6 +237,7 @@ async def _stage2(
         "description": vacancy.get("description") or "",
         "url": vacancy.get("url") or "",
         "language": vacancy_lang,
+        "generate_cover_letter": generate_cover_letter,
     }
     for key in ("salary_min", "salary_max", "currency", "location", "remote", "experience", "skills"):
         if key in vacancy and vacancy.get(key) is not None:
@@ -377,6 +379,7 @@ async def harvest_all_sources(db, sources=None):
                                         vacancy_data,
                                         resume_text,
                                         feedback=feedback,
+                                        generate_cover_letter=False,
                                     )
                                     score = enriched["score"]
                                 except (LLMResponseError, ValueError, TypeError) as exc:
