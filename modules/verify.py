@@ -350,26 +350,32 @@ async def check_hunter_stage2_mock(report: VerificationReport) -> CheckResult:
 
 @timed_check("harvest_pipeline_mock")
 async def check_harvest_pipeline_mock(report: VerificationReport) -> CheckResult:
-    """Exercise the harvest pipeline with synthetic API fixtures and a temp DB."""
+    """Exercise the adapter pipeline with synthetic vacancies and a temp DB."""
     from unittest.mock import AsyncMock, patch
 
+    from modules.sources import Vacancy
+
     fake_vacancies = [
-        {
-            "id": "verify-hh-1",
-            "source": "hh",
-            "title": "Synthetic DevOps Engineer",
-            "employer": "Synthetic TestCorp",
-            "url": "https://example.test/jobs/verify-hh-1",
-            "description": "Linux, Docker, Python",
-        }
+        Vacancy(
+            id="hh:verify-hh-1",
+            source="hh",
+            title="Synthetic DevOps Engineer",
+            employer="Synthetic TestCorp",
+            url="https://hh.ru/vacancy/verify-hh-1",
+            description="Linux, Docker, Python",
+        )
     ]
     try:
         with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
             db = Database(str(Path(temp_dir) / "harvest.sqlite"))
             db.init()
             with (
-                patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=fake_vacancies)),
-                patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])),
+                patch("config.HH_QUERIES", ["DevOps"]),
+                patch("config.MAX_VACANCIES_PER_CYCLE", 20),
+                patch(
+                    "modules.sources.hh.HHSource.fetch_vacancies",
+                    new=AsyncMock(return_value=fake_vacancies),
+                ),
                 patch("modules.hunter._stage1", new=AsyncMock(return_value=True)),
                 patch(
                     "modules.hunter._stage2",
@@ -379,9 +385,8 @@ async def check_harvest_pipeline_mock(report: VerificationReport) -> CheckResult
                         "cover_letter": "Synthetic test cover letter",
                     }),
                 ),
-                patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="Synthetic resume")),
             ):
-                added = await hunter.harvest(db)
+                added = await hunter.harvest_all_sources(db, sources=["hh"])
 
             assert added == 1, f"Expected one added vacancy, got {added}"
             unnotified = db.get_unnotified()
@@ -389,9 +394,9 @@ async def check_harvest_pipeline_mock(report: VerificationReport) -> CheckResult
             assert unnotified[0]["score"] == 7
             assert unnotified[0]["verdict"] == "Synthetic test verdict"
 
-        return CheckResult("harvest_pipeline_mock", True, "Mocked harvest pipeline works")
+        return CheckResult("harvest_pipeline_mock", True, "Mocked adapter harvest pipeline works")
     except Exception as exc:
-        return CheckResult("harvest_pipeline_mock", False, f"Harvest pipeline failed: {exc}")
+        return CheckResult("harvest_pipeline_mock", False, f"Harvest pipeline failed: {security.mask_text(str(exc))}")
 
 
 # ============================================================
@@ -547,47 +552,51 @@ async def check_bot_card_formatting(report: VerificationReport) -> CheckResult:
 
 @timed_check("e2e_pipeline_dry_run")
 async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
-    """Run the mocked harvest pipeline using an isolated temporary database."""
+    """Run a fully mocked adapter pipeline against an isolated temporary database."""
     from unittest.mock import AsyncMock, patch
 
+    from modules.sources import Vacancy
+
+    fake_vacancies = [
+        Vacancy(
+            id=f"hh:{index}",
+            source="hh",
+            title=title,
+            employer="Synthetic TestCorp",
+            url=f"https://hh.ru/vacancy/{index}",
+            description=description,
+        )
+        for index, (title, description) in enumerate(
+            [
+                ("DevOps Engineer", "Linux, Docker, CI/CD"),
+                ("SRE", "Kubernetes, Monitoring, Python"),
+                ("Platform Engineer", "AWS, Terraform, Go"),
+            ],
+            start=1,
+        )
+    ]
     try:
         with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
             db = Database(str(Path(temp_dir) / "e2e.sqlite"))
             db.init()
-            fake_vacancies = [
-                {
-                    "id": f"hh_{index}",
-                    "source": "hh",
-                    "title": title,
-                    "employer": "Synthetic TestCorp",
-                    "url": f"https://hh.ru/{index}",
-                    "description": description,
-                }
-                for index, (title, description) in enumerate(
-                    [
-                        ("DevOps Engineer", "Linux, Docker, CI/CD"),
-                        ("SRE", "Kubernetes, Monitoring, Python"),
-                        ("Platform Engineer", "AWS, Terraform, Go"),
-                    ],
-                    start=1,
-                )
-            ]
-            async def mock_stage1(client, vacancy):
-                return True
-
-            stage2_result = {
-                "score": 8,
-                "verdict": "Synthetic test verdict",
-                "cover_letter": "Synthetic test cover letter",
-            }
             with (
-                patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=fake_vacancies)),
-                patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])),
-                patch("modules.hunter._stage1", new=AsyncMock(side_effect=mock_stage1)),
-                patch("modules.hunter._stage2", new=AsyncMock(return_value=stage2_result)),
-                patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="Synthetic resume")),
+                patch("config.HH_QUERIES", ["DevOps"]),
+                patch("config.MAX_VACANCIES_PER_CYCLE", 20),
+                patch(
+                    "modules.sources.hh.HHSource.fetch_vacancies",
+                    new=AsyncMock(return_value=fake_vacancies),
+                ),
+                patch("modules.hunter._stage1", new=AsyncMock(return_value=True)),
+                patch(
+                    "modules.hunter._stage2",
+                    new=AsyncMock(return_value={
+                        "score": 8,
+                        "verdict": "Synthetic test verdict",
+                        "cover_letter": "Synthetic test cover letter",
+                    }),
+                ),
             ):
-                added = await hunter.harvest(db)
+                added = await hunter.harvest_all_sources(db, sources=["hh"])
 
             assert added == 3, f"Expected 3 added, got {added}"
             unnotified = db.get_unnotified()
@@ -607,11 +616,16 @@ async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
             assert stats["new"] == 2
 
         return CheckResult(
-            "e2e_pipeline_dry_run", True,
-            f"E2E pipeline works: {added} added, status flow verified",
+            "e2e_pipeline_dry_run",
+            True,
+            f"E2E adapter pipeline works: {added} added, status flow verified",
         )
     except Exception as exc:
-        return CheckResult("e2e_pipeline_dry_run", False, f"E2E pipeline failed: {exc}")
+        return CheckResult(
+            "e2e_pipeline_dry_run",
+            False,
+            f"E2E pipeline failed: {security.mask_text(str(exc))}",
+        )
 
 
 # ============================================================
