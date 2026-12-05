@@ -999,7 +999,10 @@ async def send_pending_cards() -> int:
                 )
             except Exception as exc:
                 try:
-                    db.release_delivery_claim(vacancy_id)
+                    db.release_delivery_claim(
+                        vacancy_id,
+                        str(row["delivery_claim_token"]),
+                    )
                 except Exception as release_exc:
                     log.error(
                         "Failed to release Telegram delivery lease for %s: %s",
@@ -1014,7 +1017,10 @@ async def send_pending_cards() -> int:
                 continue
 
             try:
-                if db.set_status(vacancy_id, "sent"):
+                if db.complete_delivery(
+                    vacancy_id,
+                    str(row["delivery_claim_token"]),
+                ):
                     sent += 1
             except Exception as exc:
                 # Keep the lease until expiry: immediate release could resend a
