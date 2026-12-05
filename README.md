@@ -76,7 +76,9 @@ OpenRouter is selected by default. If `USE_OPENROUTER=true` and the API key is m
 | `OPENROUTER_MODEL_STAGE1` | Model used for relevance filtering |
 | `OPENROUTER_MODEL_STAGE2` | Model used for vacancy evaluation |
 | `OPENROUTER_TIMEOUT` | OpenRouter request timeout in seconds |
+| `SCORE_THRESHOLD` | Minimum accepted LLM score, from 1 to 10 |
 | `OLLAMA_URL` | Local Ollama generation endpoint |
+| `OLLAMA_URL` | Ollama `/api/generate` endpoint |
 | `OLLAMA_TIMEOUT` | Local LLM request timeout in seconds |
 | `MODEL_STAGE1`, `MODEL_STAGE2` | Local Ollama model names |
 | `DB_PATH` | SQLite database path |
@@ -182,15 +184,17 @@ The application runs as a non-root user. SQLite data and Telethon sessions are s
 ## Tests and Quality Checks
 
 ```bash
-python -m compileall -q .
+python -m compileall -q src tests
 ruff check .
 python -m pytest -q
-pip-audit -r requirements.txt
-cp .env.example .env
+python scripts/check_repository_hygiene.py
+pip-audit -r requirements-dev.txt
+if [ ! -f .env ]; then cp .env.example .env; fi
 docker compose config --quiet
+docker build --tag job-hunter:local .
 ```
 
-CI runs these checks on Python 3.10 and 3.12 and scans Git history for secrets.
+CI runs lint, compilation, tests, repository-artifact checks, dependency auditing, Compose validation, and an application-image build on Python 3.10 and 3.12. A separate Gitleaks job scans repository history. The local commands above mirror those checks; Docker must be installed for the final two commands.
 
 ## Project Layout
 
