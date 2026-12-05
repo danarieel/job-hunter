@@ -462,15 +462,19 @@ async def harvest_all_sources(db, sources=None):
     """
     from modules.sources import get_source, list_sources
 
-    selected = sources if sources else list_sources()
+    selected = sources if sources else ["all"]
+    include_habr = "habr" in selected and "all" not in selected
     if "all" in selected:
-        selected = list_sources()
+        selected = [key for key in list_sources() if key != "habr"]
+    else:
+        selected = list(selected)
 
-    # Do not let disabled optional adapters consume the per-source quota.
+    # Habr's API terms require user-initiated requests. Keep it out of recurring
+    # and implicit "all" harvesting; allow only an explicit one-shot source run.
     selected = [
         key for key in selected
-        if not (key == "habr" and not config.HABR_ACCESS_TOKEN)
-        and not (key == "telegram" and not config.USE_TELEGRAM_CHANNELS)
+        if (key != "habr" or (include_habr and config.HABR_ACCESS_TOKEN and config.HABR_API))
+        and (key != "telegram" or config.USE_TELEGRAM_CHANNELS)
     ]
     total_added = 0
     processed = 0
