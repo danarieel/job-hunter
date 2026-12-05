@@ -1,19 +1,19 @@
-"""Telegram channel source adapter (Telethon MTProto)."""
+"""Telegram channel source adapter using an existing Telethon session."""
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Optional
 
 try:
     from telethon import TelegramClient
-    from telethon.errors import FloodWaitError
     TELETHON_AVAILABLE = True
-except Exception:
+except ImportError:
     TelegramClient = None
-    FloodWaitError = Exception
     TELETHON_AVAILABLE = False
 
 import config
+from modules.security import mask_text
 from modules.sources import BaseSource, Vacancy, register_source
 
 log = logging.getLogger(__name__)
@@ -21,33 +21,34 @@ log = logging.getLogger(__name__)
 
 @register_source
 class TelegramSource(BaseSource):
-    """Telegram channel vacancies via Telethon (requires API credentials)."""
+    """Read public channel messages through an already-authorized Telethon session."""
 
     SOURCE_KEY = "telegram"
     BASE_URL = "https://t.me"
-    RATE_LIMIT = 0.5      # ~2 req/sec
+    RATE_LIMIT = 0.5
     BURST = 1
     TIMEOUT = 30.0
-    MAX_RETRIES = 3
+    MAX_RETRIES = 2
 
     def __init__(
         self,
         *,
-        channels: Optional[list] = None,
+        channels: Optional[list[str]] = None,
         api_id: Optional[int] = None,
         api_hash: Optional[str] = None,
-        phone: Optional[str] = None,
         session: Optional[str] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
+        configured_channels = config.TG_CHANNELS if channels is None else channels
         self.channels = [
-            c.strip().lstrip("@") for c in (channels or config.TG_CHANNELS) if (c or "").strip()
+            channel.strip().lstrip("@")
+            for channel in configured_channels
+            if isinstance(channel, str) and channel.strip()
         ]
-        self.api_id = api_id or config.TELEGRAM_API_ID
-        self.api_hash = api_hash or config.TELEGRAM_API_HASH
-        self.phone = phone or config.TELEGRAM_PHONE
-        self.session = session or str(config.PROJECT_ROOT / ".tg_session")
+        self.api_id = config.TELEGRAM_API_ID if api_id is None else api_id
+        self.api_hash = config.TELEGRAM_API_HASH if api_hash is None else api_hash
+        self.session = session or config.TELEGRAM_SESSION_PATH
 
     async def fetch_vacancies(
         self,
@@ -55,50 +56,64 @@ class TelegramSource(BaseSource):
         page: int = 0,
         per_page: int = 50,
         **extra_params,
-    ) -> list:
+    ) -> list[Vacancy]:
+        """Fetch recent channel messages without prompting for interactive login."""
         wanted = [
-            c.strip().lstrip("@")
-            for c in (query or ",".join(self.channels or [])).split(",")
-            if (c or "").strip()
+            channel.strip().lstrip("@")
+            for channel in (query or ",".join(self.channels)).split(",")
+            if channel.strip()
         ]
         if not wanted:
             return []
         if not TELETHON_AVAILABLE:
-            log.warning("Telegram source: telethon is not installed — cannot fetch channels")
+            log.warning("Telegram source unavailable: Telethon is not installed")
             return []
         if not self.api_id or not self.api_hash:
-            log.warning("Telegram source: TELEGRAM_API_ID/API_HASH are missing — cannot fetch channels")
+            log.warning("Telegram source unavailable: API credentials are incomplete")
             return []
 
-        tg_client = TelegramClient(self.session, self.api_id, self.api_hash)
-        await tg_client.start(phone=lambda: self.phone)
-        out = []
+        session_path = Path(self.session).expanduser()
+        session_path.parent.mkdir(parents=True, exist_ok=True)
+        client = TelegramClient(str(session_path), self.api_id, self.api_hash)
+        vacancies: list[Vacancy] = []
         try:
-            for ch in wanted:
+            await client.connect()
+            if not await client.is_user_authorized():
+                log.warning(
+                    "Telegram source skipped: session is not authorized; "
+                    "complete session setup outside the harvest process"
+                )
+                return []
+
+            for channel in wanted:
                 try:
-                    entity = await tg_client.get_entity(ch)
-                    title = getattr(entity, "title", None) or ch
-                    async for msg in tg_client.iter_messages(entity, limit=per_page):
-                        text = msg.message or ""
-                        if not (text or "").strip():
+                    entity = await client.get_entity(channel)
+                    title = getattr(entity, "title", None) or channel
+                    async for message in client.iter_messages(
+                        entity,
+                        limit=min(max(1, per_page), 100),
+                    ):
+                        message_text = (message.message or "").strip()
+                        if not message_text:
                             continue
-                        msg_id = getattr(msg, "id", 0) or 0
-                        out.append(
+                        message_id = getattr(message, "id", 0) or 0
+                        vacancies.append(
                             Vacancy(
-                                id=f"tg_{ch}_{msg_id}",
+                                id=f"tg_{channel}_{message_id}",
                                 source="telegram",
-                                title=(text.strip().split("\n")[0])[:120],
-                                employer=title,
-                                url=f"https://t.me/{ch}/{msg_id}",
-                                description=text.strip(),
+                                title=message_text.splitlines()[0][:120],
+                                employer=str(title),
+                                url=f"https://t.me/{channel}/{message_id}",
+                                description=message_text,
                                 remote=True,
                             )
                         )
-                except Exception as e:
-                    log.warning("Failed to read Telegram channel %s: %s", ch, e)
+                except Exception as exc:
+                    log.warning(
+                        "Failed to read Telegram channel %s: %s",
+                        channel,
+                        mask_text(str(exc)),
+                    )
         finally:
-            try:
-                await tg_client.disconnect()
-            except Exception:
-                pass
-        return out
+            await client.disconnect()
+        return vacancies
