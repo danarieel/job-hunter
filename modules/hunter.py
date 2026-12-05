@@ -441,11 +441,24 @@ async def harvest_all_sources(db, sources=None):
                             source_processed += 1
                             v = vac.to_db_dict()
                             v["source"] = key
-                            if not await _stage1(client, v):
-                                db.add_rejected(v, reason="stage1")
+                            try:
+                                if not await _stage1(client, v):
+                                    db.add_rejected(v, reason="stage1")
+                                    continue
+                                enriched = await _stage2(
+                                    client, v, resume_text, feedback=feedback
+                                )
+                            except LLMResponseError as exc:
+                                # Provider errors or malformed output must not reject
+                                # a vacancy or abort processing of the remaining feed.
+                                log.warning(
+                                    "Deferring vacancy %s from %s after invalid LLM response: %s",
+                                    vac.id,
+                                    key,
+                                    exc,
+                                )
                                 continue
-                            enriched = await _stage2(client, v, resume_text, feedback=feedback)
-                            score = int(enriched.get("score") or 0)
+                            score = int(enriched["score"])
                             if score < config.SCORE_THRESHOLD:
                                 enriched["score"] = score
                                 db.add_rejected(v, reason="stage2_score")
