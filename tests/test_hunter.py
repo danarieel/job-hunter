@@ -218,3 +218,14 @@ async def test_harvest_compatibility_entry_uses_registered_pipeline(monkeypatch,
 
     assert await app_main._one_harvest(db) == 2
     app_main.hunter.harvest_all_sources.assert_awaited_once_with(db, ["all"])
+
+@pytest.mark.asyncio
+async def test_harvest_interval_is_validated(monkeypatch):
+    import main as app_main
+
+    monkeypatch.setattr(app_main.config, "HARVEST_INTERVAL", "not-a-number")
+    assert app_main._parse_interval() == 900
+    monkeypatch.setattr(app_main.config, "HARVEST_INTERVAL", "0")
+    assert app_main._parse_interval() == 900
+    monkeypatch.setattr(app_main.config, "HARVEST_INTERVAL", "30")
+    assert app_main._parse_interval() == 30
