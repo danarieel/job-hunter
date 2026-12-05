@@ -107,3 +107,19 @@ def test_mask_text_redacts_labeled_identity_without_hiding_salary_ranges() -> No
     assert "10 Example Street" not in masked
     assert "01.02.1990" not in masked
     assert "100 000 - 200 000 RUB" in masked
+
+
+
+def test_scrub_payload_masks_bytes_and_non_json_objects() -> None:
+    class SyntheticPayload:
+        def __str__(self) -> str:
+            return "Authorization: Bearer synthetic-credential"
+
+    scrubbed = scrub_payload({
+        "bytes": b"contact person@example.test",
+        "object": SyntheticPayload(),
+    })
+
+    assert "person@example.test" not in scrubbed["bytes"]
+    assert "synthetic-credential" not in scrubbed["object"]
+    assert scrubbed["object"].startswith("[REDACTED]")
