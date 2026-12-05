@@ -9,13 +9,6 @@ import re
 
 import httpx
 
-try:
-    from telethon import TelegramClient
-    TELETHON_AVAILABLE = True
-except Exception:
-    TelegramClient = None
-    TELETHON_AVAILABLE = False
-
 import config
 from modules import security
 from modules import sources as _sources  # noqa: F401  (registers hh, habr, telegram, etc.)
@@ -457,47 +450,6 @@ def generate_synthetic_vacancies(
     return out
 
 
-async def fetch_telegram(client: httpx.AsyncClient, channels: list[str], limit: int = 30) -> list[dict]:
-    """Read public Telegram channels via Telethon (requires auth credentials)."""
-    if not config.USE_TELEGRAM_CHANNELS:
-        return []
-    if not TELETHON_AVAILABLE:
-        log.warning("Telegram channels requested but telethon is not installed")
-        return []
-    if not config.TELEGRAM_API_ID or not config.TELEGRAM_API_HASH:
-        log.warning("Telegram channels enabled but API_ID/API_HASH are missing; skipping")
-        return []
-
-    tg_client = TelegramClient(
-        str(config.PROJECT_ROOT / ".tg_session"),
-        config.TELEGRAM_API_ID,
-        config.TELEGRAM_API_HASH,
-    )
-    await tg_client.start(phone=lambda: config.TELEGRAM_PHONE)
-    out: list[dict] = []
-    try:
-        for ch in channels:
-            try:
-                async for msg in tg_client.iter_messages(ch, limit=limit):
-                    text = msg.message or ""
-                    if not text:
-                        continue
-                    url = f"https://t.me/{ch}/{msg.id}"
-                    out.append({
-                        "id": f"tg_{ch}_{msg.id}",
-                        "source": "telegram",
-                        "title": text.split("\n")[0][:120],
-                        "employer": ch,
-                        "url": url,
-                        "description": text,
-                    })
-            except Exception as e:
-                log.warning("Failed to read channel %s: %s", ch, e)
-    finally:
-        await tg_client.disconnect()
-    return out
-
-
 def _build_chat_prompt(question: str, vacancies: list[dict]) -> str:
     """Build a chat prompt for the AI assistant with vacancy context."""
     vids = json.dumps(vacancies[:10], ensure_ascii=False)[:3500]
@@ -523,7 +475,11 @@ async def chat_answer(
     """
     vacs = vacancies or []
     prompt = _build_chat_prompt(question, vacs)
-    data = await _llm(client, prompt, stage=2)
+    try:
+        data = await _llm(client, prompt, stage=2)
+    except LLMResponseError as exc:
+        log.warning("AI chat is unavailable: %s", exc)
+        return "AI-чат сейчас недоступен. Проверьте настройки LLM-провайдера."
     answer = data.get("answer") or data.get("response") or data.get("text") or ""
     if not answer:
         # LLM may return non-JSON for chat; try to recover from raw fields
