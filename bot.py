@@ -336,7 +336,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 f"\n  Письмо: {cl}"
             )
             if url:
-                text += f"\n  <a href='{url}'>Ссылка</a>"
+                text += f'\n  <a href="{url}">Ссылка</a>'
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.message(Command("stats"))
@@ -370,7 +370,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             if letter:
                 db.set_cover_letter(parts[1], letter)
                 await m.answer(
-                    f"📝 <b>Сопроводительное письмо</b> (ID {parts[1]}):\n\n{letter}",
+                    f"📝 <b>Сопроводительное письмо</b> (ID {_esc(parts[1])}):\n\n{_esc(letter)}",
                     parse_mode="HTML",
                 )
 
@@ -424,7 +424,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 f"  score={r['score']} · ID: <code>{_esc(str(r['id']))}</code>"
             )
             if url:
-                text += f"\n  <a href='{url}'>Ссылка</a>"
+                text += f'\n  <a href="{url}">Ссылка</a>'
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.message(Command("rejected"))
@@ -440,7 +440,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         for r in rows:
             score = r["score"] if r["score"] is not None else "—"
             reason = r["reason"] or "?"
-            text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={reason}\n"
+            text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(reason)}\n"
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.callback_query(F.data.startswith("menu:"))
@@ -494,14 +494,14 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 return
             text = "🎯 <b>Топ вакансий по score</b>"
             for r in rows:
-                url = _esc(r["url"] or "")
+                url = _esc(_safe_url(r["url"], r.get("source", "")))
                 line = (
                     f"\n\n<b>{_esc(r['title'])}</b> [{r.get('source', '')}] — "
                     f"{_esc(r['employer'])}\n"
                     f"  Оценка: {r['score']}/10 · ID: <code>{_esc(str(r['id']))}</code>"
                 )
                 if url:
-                    line += f"\n  <a href='{url}'>Ссылка</a>"
+                    line += f'\n  <a href="{url}">Ссылка</a>'
                 text += line
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_back_to_main())
             await q.answer()
@@ -542,7 +542,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     score = r["score"]
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
-                    url = _esc(r["url"] or "")
+                    url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
                         f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
@@ -551,7 +551,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                         f"\n  Письмо: {cl}"
                     )
                     if url:
-                        text += f"\n  <a href='{url}'>Ссылка</a>"
+                        text += f'\n  <a href="{url}">Ссылка</a>'
                 await q.message.edit_text(
                     text, parse_mode="HTML", reply_markup=_main_menu()
                 )
@@ -576,7 +576,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     score = r["score"]
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
-                    url = _esc(r["url"] or "")
+                    url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
                         f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
@@ -585,7 +585,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                         f"\n  Письмо: {cl}"
                     )
                     if url:
-                        text += f"\n  <a href='{url}'>Ссылка</a>"
+                        text += f'\n  <a href="{url}">Ссылка</a>'
                 await q.message.edit_text(
                     text, parse_mode="HTML", reply_markup=_main_menu()
                 )
@@ -612,7 +612,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 text = "Последние 20 отклонённых:\n"
                 for r in rows:
                     score = r["score"] if r["score"] is not None else "—"
-                    text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={r['reason']}\n"
+                    text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(r['reason'])}\n"
                 await q.message.edit_text(text, reply_markup=_main_menu())
             await q.answer()
             return
@@ -831,7 +831,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         db.set_status(vid, "approved")
         try:
             await q.message.edit_text(
-                f"✅ Вакансия <b>одобрена</b> (ID {vid}).", parse_mode="HTML"
+                f"✅ Вакансия <b>одобрена</b> (ID {_esc(vid)}).", parse_mode="HTML"
             )
         except Exception:
             pass
@@ -849,7 +849,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             db.set_cover_letter(vid, letter)
             try:
                 await q.message.answer(
-                    f"📝 <b>Сопроводительное письмо</b> (ID {vid}):\n\n{letter}",
+                    f"📝 <b>Сопроводительное письмо</b> (ID {_esc(vid)}):\n\n{_esc(letter)}",
                     parse_mode="HTML",
                 )
             except Exception as e:
@@ -864,7 +864,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         db.set_status(vid, "skipped")
         try:
             await q.message.edit_text(
-                f"⏭️ Вакансия <b>пропущена</b> (ID {vid}).", parse_mode="HTML"
+                f"⏭️ Вакансия <b>пропущена</b> (ID {_esc(vid)}).", parse_mode="HTML"
             )
         except Exception:
             pass
