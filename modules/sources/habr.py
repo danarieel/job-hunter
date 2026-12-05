@@ -32,8 +32,11 @@ class HabrSource(BaseSource):
         per_page: int = 50,
         **extra_params,
     ) -> list[Vacancy]:
-        if not config.HABR_ACCESS_TOKEN:
-            log.info("Habr Career source disabled: configure an activated OAuth app and HABR_ACCESS_TOKEN")
+        if not config.HABR_ACCESS_TOKEN or not config.HABR_API:
+            log.info(
+                "Habr Career source disabled: configure an activated OAuth app, "
+                "HABR_ACCESS_TOKEN, and the API base URL from the official documentation"
+            )
             return []
 
         params = {
