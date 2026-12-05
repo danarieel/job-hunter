@@ -144,6 +144,7 @@ class Database:
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
         vacancy_id = self._validate_id(data.get("id"))
+        safe_reason = mask_text(str(reason or "").strip())[:2000] or "unspecified"
         now = _now()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -212,7 +213,7 @@ class Database:
                     data.get("score"),
                     data.get("verdict"),
                     data.get("cover_letter") or "",
-                    reason,
+                    safe_reason,
                     now,
                 ),
             )
