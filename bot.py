@@ -231,7 +231,9 @@ def _format_card(v: dict) -> str:
         src_badge = ""
 
     try:
-        score = int(v.get("score"))
+        score = _score_value(v.get("score"))
+        if score is None:
+            raise ValueError("invalid score")
         if not 0 <= score <= 10:
             score = "—"
     except (TypeError, ValueError):
@@ -450,7 +452,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         for r in rows:
             score = _score_value(r["score"])
             reason = r["reason"] or "?"
-            text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(reason)}\n"
+            text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score if score is not None else '—'} | reason={_esc(reason)}\n"
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.callback_query(F.data.startswith("menu:"))
@@ -497,7 +499,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
 
         if action == "top":
             rows = _filter_by_source(db.get_pending(), current_source_mode)
-            rows = sorted(rows, key=lambda r: (r["score"] or 0), reverse=True)[:7]
+            rows = sorted(rows, key=lambda r: (_score_value(r["score"]) or 0), reverse=True)[:7]
             if not rows:
                 await q.message.edit_text("🎯 Вакансий пока нет.", reply_markup=_back_to_main())
                 await q.answer()
@@ -622,7 +624,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 text = "Последние 20 отклонённых:\n"
                 for r in rows:
                     score = _score_value(r["score"])
-                    text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(r['reason'])}\n"
+                    text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score if score is not None else '—'} | reason={_esc(r['reason'])}\n"
                 await q.message.edit_text(text, reply_markup=_main_menu())
             await q.answer()
             return
