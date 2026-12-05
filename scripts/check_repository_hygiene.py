@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 
 _SENSITIVE_SUFFIX = re.compile(
     r"(?i)(?:\.(?:sqlite3?|db)(?:[-.].*)?|"
-    r"\.(?:dump(?:\.gz)?|backup|bak|session(?:-journal)?|pem|key|p12|pfx)|"
+    r"\.(?:dump(?:\.gz)?|backup|bak|session(?:[-.].*)?|pem|key|p12|pfx)|"
     r"\.sql\.gz)$"
 )
 _SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519"}
