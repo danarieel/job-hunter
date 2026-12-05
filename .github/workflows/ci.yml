@@ -33,6 +33,8 @@ jobs:
         run: python -m compileall -q .
       - name: Test
         run: python -m pytest -q
+      - name: Repository artifact path audit
+        run: python scripts/check_repository_hygiene.py
       - name: Dependency audit
         run: pip-audit -r requirements.txt
       - name: Validate Docker Compose
