@@ -92,3 +92,18 @@ def test_scrub_json_is_valid_json_and_contains_no_raw_contact_data() -> None:
     assert parsed["email"] == "[REDACTED]"
     assert "[REDACTED]" in parsed["note"]
     assert "person@example.test" not in result
+
+
+
+def test_mask_text_redacts_labeled_identity_without_hiding_salary_ranges() -> None:
+    text = (
+        "Name: Synthetic Candidate; Address: 10 Example Street; "
+        "Date of birth: 01.02.1990; Salary range 100 000 - 200 000 RUB"
+    )
+
+    masked = mask_text(text)
+
+    assert "Synthetic Candidate" not in masked
+    assert "10 Example Street" not in masked
+    assert "01.02.1990" not in masked
+    assert "100 000 - 200 000 RUB" in masked
