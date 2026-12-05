@@ -73,3 +73,22 @@ htmlcov/
 *.swo
 .DS_Store
 Thumbs.db
+
+# Local secrets and service credentials
+.envrc
+.secrets
+*.secret
+*.token
+credentials.json
+service-account*.json
+.aws/
+.ssh/
+
+# Local exports and data dumps
+data/
+dumps/
+backups/
+exports/
+*.sql
+*.sql.gz
+*.old
