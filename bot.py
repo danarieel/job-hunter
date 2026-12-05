@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import sys
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 
 if __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aiogram import Bot, Dispatcher, F, types
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -42,8 +44,59 @@ def _filter_by_source(rows: list, source: str) -> list[dict]:
     return [r for r in converted if (r.get("source") or "") == source]
 
 
-def _esc(s: str) -> str:
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def _esc(value: object) -> str:
+    """Escape untrusted values for Telegram HTML parse mode."""
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
+def _safe_url(value: object, source: str) -> str:
+    """Accept only HTTPS vacancy URLs on known source domains."""
+    if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
+        return ""
+    allowed_hosts = {
+        "hh": {"hh.ru", "www.hh.ru"},
+        "telegram": {"t.me", "www.t.me"},
+        "habr": {"career.habr.com", "habr.com", "www.habr.com"},
+    }
+    try:
+        parsed = urlsplit(value.strip())
+        host = (parsed.hostname or "").casefold()
+        if (
+            parsed.scheme.casefold() != "https"
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or host not in allowed_hosts.get(source, set())
+        ):
+            return ""
+    except ValueError:
+        return ""
+    return value.strip()
+
+
+def _is_allowed_chat(chat_id: int, chat_type: str) -> bool:
+    """Allow only the configured positive private-chat ID."""
+    try:
+        owner_chat_id = int(config.TELEGRAM_CHAT_ID)
+    except (TypeError, ValueError):
+        return False
+    return owner_chat_id > 0 and chat_type == "private" and chat_id == owner_chat_id
+
+
+class OwnerMiddleware(BaseMiddleware):
+    """Reject all Telegram updates except those from the configured owner chat."""
+
+    async def __call__(self, handler, event, data):
+        chat = getattr(event, "chat", None)
+        if chat is None and isinstance(event, types.CallbackQuery) and event.message:
+            chat = event.message.chat
+        if chat is None or not _is_allowed_chat(chat.id, str(chat.type)):
+            if isinstance(event, types.CallbackQuery):
+                await event.answer("Доступ запрещён.", show_alert=True)
+            elif isinstance(event, types.Message):
+                await event.answer("Доступ запрещён.")
+            return None
+        return await handler(event, data)
 
 
 def _short(s: str, n: int = 160) -> str:
@@ -138,58 +191,58 @@ def _vacancy_keyboard(vid: str) -> InlineKeyboardMarkup:
 
 
 def _format_card(v: dict) -> str:
-    """Modern, readable card text for a vacancy."""
-    source = v.get("source", "")
-    url = v.get("url") or ""
+    """Build an escaped Telegram HTML card with a validated source URL."""
+    source = str(v.get("source") or "")
+    raw_url = v.get("url") or ""
     if source == "hh":
-        url = f"https://hh.ru/vacancy/{v.get('id', '')}"
+        url = _safe_url(raw_url, source)
+        if not url:
+            vacancy_id = str(v.get("id") or "")
+            if vacancy_id.startswith("hh:"):
+                vacancy_id = vacancy_id[3:]
+            if vacancy_id.isdecimal():
+                url = f"https://hh.ru/vacancy/{vacancy_id}"
         link_label = "Открыть на hh.ru"
         src_badge = "🔵 HH"
     elif source == "telegram":
+        url = _safe_url(raw_url, source)
         link_label = "Открыть в Telegram"
-        if not url:
-            url = "#"
         src_badge = "🟢 Telegram"
-    elif source == "synthetic":
-        link_label = "Демо-вакансия"
-        url = "#"
-        src_badge = "🟡 Демо"
+    elif source == "habr":
+        url = _safe_url(raw_url, source)
+        link_label = "Открыть на Habr Career"
+        src_badge = "🟣 Habr"
     else:
+        url = ""
         link_label = "Ссылка"
-        if not url:
-            url = "#"
         src_badge = ""
 
-    def _esc2(s: str) -> str:
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    try:
+        score = int(v.get("score"))
+        if not 0 <= score <= 10:
+            score = "—"
+    except (TypeError, ValueError):
+        score = "—"
 
-    title = _esc2(v.get("title", ""))
-    employer = _esc2(v.get("employer", ""))
-    score = v.get("score", 0)
-    verdict = _esc2(v.get("verdict", "—"))
-    cover_letter = _esc2(v.get("cover_letter", "—"))
-    link_label = _esc2(link_label)
-
-    if score >= 9:
+    if isinstance(score, int) and score >= 9:
         score_emoji = "🟢"
-    elif score >= 7:
+    elif isinstance(score, int) and score >= 7:
         score_emoji = "🟡"
-    elif score >= 5:
+    elif isinstance(score, int) and score >= 5:
         score_emoji = "🟠"
     else:
         score_emoji = "🔴"
 
     lines = [
-        f"<b>{title}</b> {src_badge}",
-        f"🏢 {employer}",
+        f"<b>{_esc(v.get('title', ''))}</b> {src_badge}",
+        f"🏢 {_esc(v.get('employer', ''))}",
         f"{score_emoji} <b>Оценка:</b> {score}/10",
-        f"💬 <b>Вердикт:</b> {verdict}",
+        f"💬 <b>Вердикт:</b> {_esc(v.get('verdict') or '—')}",
         "",
-        f"<a href='{url}'>{link_label}</a>",
-        "",
-        "📝 <b>Сопроводительное письмо:</b>",
-        cover_letter,
     ]
+    if url:
+        lines.append(f'<a href="{_esc(url)}">{_esc(link_label)}</a>')
+    lines.extend(["", "📝 <b>Сопроводительное письмо:</b>", _esc(v.get("cover_letter") or "—")])
     return "\n".join(lines)
 
 
