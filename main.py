@@ -25,6 +25,7 @@ import config
 from modules import hunter
 from modules.database import Database
 from modules.verify import run_all_verifications
+from modules.security import mask_text
 
 logging.basicConfig(
     level=logging.INFO,
@@ -92,7 +93,7 @@ async def _run_checks() -> None:
                 else:
                     log.warning("Telegram API returned error: %s", data)
         except Exception as e:
-            log.warning("Could not contact Telegram API: %s", e)
+            log.warning("Could not contact Telegram API: %s", mask_text(str(e)))
 
     # OpenRouter / Ollama connectivity
     if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
@@ -127,7 +128,7 @@ async def _run_checks() -> None:
                 model_names = [m.get("name") for m in models]
                 log.info("Ollama reachable, models: %s", model_names)
         except Exception as e:
-            log.warning("Ollama not reachable (is docker compose up?): %s", e)
+            log.warning("Ollama not reachable (is docker compose up?): %s", mask_text(str(e)))
 
     # HH token presence
     try:
@@ -138,7 +139,7 @@ async def _run_checks() -> None:
         else:
             log.warning("HH token not available – hh.ru harvest will return 0 until token is set")
     except Exception as e:
-        log.warning("HH token check failed: %s", e)
+        log.warning("HH token check failed: %s", mask_text(str(e)))
 
 
 async def main() -> None:
