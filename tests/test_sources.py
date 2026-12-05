@@ -233,3 +233,40 @@ async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
     source = get_source("hh")
 
     assert await source.auth_headers() == {"Authorization": "Bearer synthetic-token"}
+
+
+
+@pytest.mark.asyncio
+async def test_telegram_source_never_starts_interactive_login(monkeypatch, tmp_path) -> None:
+    import modules.sources.telegram as telegram_module
+
+    class FakeTelegramClient:
+        def __init__(self, session, api_id, api_hash):
+            self.session = session
+            self.connected = False
+            self.disconnected = False
+
+        async def connect(self):
+            self.connected = True
+
+        async def is_user_authorized(self):
+            return False
+
+        async def disconnect(self):
+            self.disconnected = True
+
+        async def start(self, **kwargs):
+            raise AssertionError("Interactive login must not be started")
+
+    monkeypatch.setattr(telegram_module, "TELETHON_AVAILABLE", True)
+    monkeypatch.setattr(telegram_module, "TelegramClient", FakeTelegramClient)
+    source = telegram_module.TelegramSource(
+        channels=["synthetic_channel"],
+        api_id=123,
+        api_hash="synthetic-hash",
+        session=str(tmp_path / "session"),
+    )
+
+    vacancies = await source.fetch_vacancies("synthetic_channel")
+
+    assert vacancies == []
