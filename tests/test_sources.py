@@ -303,3 +303,17 @@ async def test_cancelled_half_open_source_request_releases_probe_slot() -> None:
 
     assert await source.circuit.can_execute() is True
     assert await source.circuit.can_execute() is False
+
+
+
+@pytest.mark.asyncio
+async def test_late_failure_extends_open_circuit_recovery_window() -> None:
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0.05)
+    await cb.record_failure()
+    await asyncio.sleep(0.03)
+    await cb.record_failure()
+
+    assert cb.state == "open"
+    assert await cb.can_execute() is False
+    await asyncio.sleep(0.03)
+    assert await cb.can_execute() is True
