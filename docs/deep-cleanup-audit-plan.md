@@ -34,3 +34,27 @@ Run `python -m compileall`, `python -m pytest`, Ruff checks, and `docker compose
 - Never delete user data, SQLite databases, or Docker volumes.
 - Never commit secrets, real personal data, production dumps, or authenticated sessions.
 - Keep the pull request in draft until implementation and validation are complete.
+
+
+## Audit evidence and limitations
+
+### Git history review
+
+- Reviewed the reachable commit list on the audited `main` baseline and inspected changed paths across its 22 commits.
+- No tracked SQLite databases, database dumps, SQL exports, Telethon session files, private-key files, or backup artifacts were found by the historical path review.
+- Historical revisions of `.env.example` did contain personalized resume/profile information. The current branch replaces it with neutral empty values, but the old blob remains reachable from `main` history.
+- Gitleaks passed on an intermediate cleanup revision. The final branch-head scan is still required after the latest commits.
+- Secret scanning does not detect arbitrary personal information. A complete history purge would require a coordinated history rewrite and force-push of the affected base branch, which is intentionally outside this branch-only cleanup.
+
+### Additional issues found during validation
+
+- A regression test exposed that the plain English `Address:` label was not included in the PII label matcher. The matcher now covers plain, home, residential, and mailing address labels.
+- Non-JSON payload objects and byte strings could bypass recursive redaction before serialization. They are now converted to masked text, and regression coverage was added.
+- Bot help text still described the removed `/start` chat-ID enrollment and claimed that missing hh.ru OAuth credentials trigger demo vacancies. The help text now matches the configured private-chat model and current source behavior.
+
+### Current validation status
+
+- Ruff and compile checks passed on the revision before the address-redaction regression was fixed.
+- The Python 3.12 test job exposed that regression (59 passed, 1 failed); the implementation and test were corrected in subsequent commits.
+- The latest branch-head CI run must complete before this phase can be marked green.
+- Credential-backed integration checks and deployment-host backup/restore checks remain manual operational gates.
