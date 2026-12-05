@@ -1,10 +1,4 @@
-"""hh.ru vacancy harvesting + two-stage LLM filtering via OpenRouter/Ollama.
-
-Primary source: hh.ru (via REST API with optional OAuth proxy).
-Fallback source: synthetic vacancies generated locally from config.HH_QUERIES
-                so the bot remains fully functional (demo-ready) even when no
-                hh.ru token is available or the API is blocked.
-"""
+"""Vacancy collection and two-stage LLM filtering via OpenRouter/Ollama."""
 from __future__ import annotations
 
 import asyncio
@@ -372,76 +366,9 @@ async def _stage2(
 
 
 async def harvest(db, source: str = "all") -> int:
-    """
-    Full cycle: fetch hh.ru (or synthetic fallback) → dedup → stage1 → stage2 → save.
-    Returns number of newly added vacancies.
-
-    source: "all" | "hh" | "telegram" | "synthetic" — filter by vacancy source.
-
-    Rejected vacancies are persisted in the `rejected_vacancies` table so the
-    user can audit the filter quality (/rejected).
-
-    If hh.ru is unavailable (no token / DDoS-Guard), automatically generates
-    synthetic vacancies from config.HH_QUERIES so the pipeline keeps running.
-    """
-    added = 0
-    async with httpx.AsyncClient() as client:
-        # Try real HH first
-        raw = await fetch_hh(client)
-        raw = raw[: config.MAX_VACANCIES_PER_CYCLE]
-        used_synthetic = False
-        if not raw:
-            # No HH token or API blocked → do NOT generate synthetic/demo vacancies
-            # (disabled per user request to avoid spam)
-            log.warning(
-                "hh.ru returned no vacancies (no token / 403) and synthetic fallback "
-                "is disabled; skipping this harvest cycle"
-            )
-            # Still try telegram sources below
-            raw = []
-        else:
-            log.info("Fetched %d vacancies from hh.ru (capped to %d for this cycle)",
-                     len(raw), config.MAX_VACANCIES_PER_CYCLE)
-
-        telegram_vacancies = await fetch_telegram(client, config.TG_CHANNELS)
-        # Interleave sources so a busy HH result set cannot starve Telegram.
-        vacancies = []
-        limit = max(0, config.MAX_VACANCIES_PER_CYCLE)
-        for index in range(max(len(raw), len(telegram_vacancies))):
-            if index < len(raw) and len(vacancies) < limit:
-                vacancies.append(raw[index])
-            if index < len(telegram_vacancies) and len(vacancies) < limit:
-                vacancies.append(telegram_vacancies[index])
-            if len(vacancies) >= limit:
-                break
-        if source != "all":
-            vacancies = [v for v in vacancies if v.get("source") == source]
-        resume_text = await _fetch_resume_text(config.RESUME_URL)
-        log.info("Resume loaded: %d chars", len(resume_text))
-        feedback = db.get_recent_feedback(limit=5) if db is not None else None
-
-        for v in vacancies:
-            if db.is_seen(v["id"]):
-                continue
-            stage1_ok = await _stage1(client, v)
-            if not stage1_ok:
-                db.add_rejected(v, reason="stage1")
-                continue
-            enriched = await _stage2(client, v, resume_text, feedback=feedback)
-            score = int(enriched.get("score") or 0)
-            reason = "stage2_score_synthetic" if used_synthetic else "stage2_score"
-            if score < config.SCORE_THRESHOLD:
-                enriched["score"] = score
-                db.add_rejected(v, reason=reason)
-                continue
-            v.update(enriched)
-            # Cover letter is generated only after the user approves the vacancy,
-            # so the LLM is not spent on vacancies the user is not interested in.
-            v["cover_letter"] = ""
-            if db.add_vacancy(v):
-                added += 1
-    log.info("Added %d new vacancies%s", added, " (synthetic source)" if used_synthetic else "")
-    return added
+    """Compatibility wrapper around the registered source pipeline."""
+    selected = ["all"] if source == "all" else [source]
+    return await harvest_all_sources(db, selected)
 
 
 async def harvest_all_sources(db, sources=None):
