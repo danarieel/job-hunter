@@ -1,0 +1,15 @@
+FROM ollama/ollama:0.40.21
+
+RUN groupadd --system --gid 10001 ollama \
+    && useradd --system --uid 10001 --gid ollama --home-dir /home/ollama --create-home ollama \
+    && mkdir -p /home/ollama/.ollama/models \
+    && chown -R ollama:ollama /home/ollama
+
+ENV HOME=/home/ollama \
+    OLLAMA_MODELS=/home/ollama/.ollama/models \
+    OLLAMA_HOST=0.0.0.0:11434
+
+USER ollama:ollama
+
+ENTRYPOINT ["/bin/ollama"]
+CMD ["serve"]
