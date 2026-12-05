@@ -266,34 +266,42 @@ async def check_database_crud(report: VerificationReport) -> CheckResult:
 
 @timed_check("database_concurrent_access")
 async def check_database_concurrent_access(report: VerificationReport) -> CheckResult:
-    """Verify independent database instances in isolated temporary files."""
+    """Verify atomic deduplication across concurrent independent connections."""
+    from concurrent.futures import ThreadPoolExecutor
+
     try:
         with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
-            root = Path(temp_dir)
-            db_one = Database(str(root / "one.sqlite"))
-            db_two = Database(str(root / "two.sqlite"))
+            db_path = str(Path(temp_dir) / "concurrent.sqlite")
+            db_one = Database(db_path)
+            db_two = Database(db_path)
             db_one.init()
             db_two.init()
-            vacancy_one = {
-                "id": "conc_1", "source": "telegram", "title": "T", "employer": "E",
-                "url": "https://example.test/1", "description": "d", "score": 5,
-                "verdict": "v", "cover_letter": "c",
+            vacancy = {
+                "id": "concurrent-dedup",
+                "source": "hh",
+                "title": "Synthetic role",
+                "employer": "Synthetic Corp",
+                "url": "https://example.test/jobs/concurrent",
             }
-            vacancy_two = {
-                "id": "conc_2", "source": "hh", "title": "H", "employer": "F",
-                "url": "https://example.test/2", "description": "d2", "score": 3,
-                "verdict": "m", "cover_letter": "l",
-            }
-            assert db_one.add_vacancy(vacancy_one) is True
-            assert db_two.add_vacancy(vacancy_two) is True
-            assert [row["id"] for row in db_one.get_unnotified()] == ["conc_1"]
-            assert [row["id"] for row in db_two.get_unnotified()] == ["conc_2"]
+            loop = asyncio.get_running_loop()
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                results = await asyncio.gather(
+                    loop.run_in_executor(executor, db_one.add_vacancy, vacancy),
+                    loop.run_in_executor(executor, db_two.add_vacancy, vacancy),
+                )
+            assert sorted(results) == [False, True]
+            assert db_one.is_seen("concurrent-dedup") is True
         return CheckResult(
-            "database_concurrent_access", True,
-            "Independent database files operate without cross-contamination",
+            "database_concurrent_access",
+            True,
+            "Concurrent inserts produced one active vacancy without duplicates",
         )
     except Exception as exc:
-        return CheckResult("database_concurrent_access", False, f"Database isolation failed: {exc}")
+        return CheckResult(
+            "database_concurrent_access",
+            False,
+            f"Concurrent database check failed: {security.mask_text(str(exc))}",
+        )
 
 
 # ============================================================
