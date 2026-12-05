@@ -834,7 +834,8 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 "<code>HH_ACCESS_TOKEN</code> — необязательный OAuth-токен hh.ru\n"
                 "<code>HARVEST_INTERVAL</code> — интервал сбора (сек)\n"
                 "<code>SCORE_THRESHOLD</code> — порог оценки\n\n"
-                "🔒 Файл <code>.env</code> исключён из Git. Не вставляйте секреты в резюме или пользовательские сообщения.",
+                "🔒 Файл <code>.env</code> исключён из Git. "
+                "Не вставляйте секреты в резюме или пользовательские сообщения.",
                 parse_mode="HTML",
                 reply_markup=_help_menu(),
             )
