@@ -102,6 +102,16 @@ class OwnerMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
+
+def _score_value(value: object) -> int | None:
+    """Return a validated vacancy score in the supported 0-10 range."""
+    if isinstance(value, bool):
+        return None
+    try:
+        score = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return score if 0 <= score <= 10 else None
 def _short(s: str, n: int = 160) -> str:
     s = (s or "").replace("\n", " ").strip()
     return s if len(s) <= n else s[:n] + "…"
@@ -323,14 +333,14 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             vid = _esc(str(r["id"]))
             title = _esc(r["title"])
             employer = _esc(r["employer"])
-            score = r["score"]
+            score = _score_value(r["score"])
             verdict = _esc(r["verdict"] or "—")
             cl = _esc(_short(r["cover_letter"] or "", 160))
             url = _esc(_safe_url(r["url"], r.get("source", "")))
             src = r.get("source", "")
             src_badge = f" [{_esc(src)}]" if src else ""
             text += (
-                f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score})"
+                f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score if score is not None else "—"})"
                 f"\n  ID: {vid}"
                 f"\n  Вердикт: {verdict}"
                 f"\n  Письмо: {cl}"
@@ -420,8 +430,8 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         for r in found[:10]:
             url = _esc(_safe_url(r.get("url"), r.get("source", "")))
             text += (
-                f"\n\n• <b>{_esc(r['title'])}</b> [{r.get('source', '')}] — {_esc(r['employer'])}\n"
-                f"  score={r['score']} · ID: <code>{_esc(str(r['id']))}</code>"
+                f"\n\n• <b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — {_esc(r['employer'])}\n"
+                f"  score={_score_value(r["score"]) if _score_value(r["score"]) is not None else "—"} · ID: <code>{_esc(str(r['id']))}</code>"
             )
             if url:
                 text += f'\n  <a href="{url}">Ссылка</a>'
@@ -438,7 +448,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
         text = "Последние 20 отклонённых вакансий:\n"
         for r in rows:
-            score = r["score"] if r["score"] is not None else "—"
+            score = _score_value(r["score"])
             reason = r["reason"] or "?"
             text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(reason)}\n"
         await m.answer(text, parse_mode="HTML")
@@ -496,9 +506,9 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             for r in rows:
                 url = _esc(_safe_url(r["url"], r.get("source", "")))
                 line = (
-                    f"\n\n<b>{_esc(r['title'])}</b> [{r.get('source', '')}] — "
+                    f"\n\n<b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — "
                     f"{_esc(r['employer'])}\n"
-                    f"  Оценка: {r['score']}/10 · ID: <code>{_esc(str(r['id']))}</code>"
+                    f"  Оценка: {_score_value(r["score"]) if _score_value(r["score"]) is not None else '—'}/10 · ID: <code>{_esc(str(r['id']))}</code>"
                 )
                 if url:
                     line += f'\n  <a href="{url}">Ссылка</a>'
@@ -539,13 +549,13 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     vid = _esc(str(r["id"]))
                     title = _esc(r["title"])
                     employer = _esc(r["employer"])
-                    score = r["score"]
+                    score = _score_value(r["score"])
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
                     url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else "—"})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
@@ -573,13 +583,13 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     vid = _esc(str(r["id"]))
                     title = _esc(r["title"])
                     employer = _esc(r["employer"])
-                    score = r["score"]
+                    score = _score_value(r["score"])
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
                     url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else "—"})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
@@ -611,7 +621,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             else:
                 text = "Последние 20 отклонённых:\n"
                 for r in rows:
-                    score = r["score"] if r["score"] is not None else "—"
+                    score = _score_value(r["score"])
                     text += f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])} | score={score} | reason={_esc(r['reason'])}\n"
                 await q.message.edit_text(text, reply_markup=_main_menu())
             await q.answer()
