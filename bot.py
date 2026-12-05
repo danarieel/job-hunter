@@ -673,12 +673,14 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:resume":
-            resume = config.RESUME_TEXT or "(не задано)"
-            url = config.RESUME_URL or "(не задано)"
+            url_status = "задан" if config.RESUME_URL else "не задан"
+            resume_status = "задано" if config.RESUME_TEXT else "не задано"
+            resume_length = len(config.RESUME_TEXT)
             text = (
                 "👤 <b>Резюме</b>\n\n"
-                f"🔗 URL: <code>{_esc(url)}</code>\n\n"
-                f"📄 Текст (фрагмент):\n<code>{_esc(resume[:800])}</code>\n\n"
+                f"🔗 URL: {url_status}\n"
+                f"📄 Текст: {resume_status} ({resume_length} символов)\n\n"
+                "Содержимое резюме не выводится в Telegram.\n\n"
                 "✏️ Изменяется через <code>RESUME_URL</code> / "
                 "<code>RESUME_TEXT</code> в <code>.env</code>."
             )
@@ -735,11 +737,11 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:notify":
-            target = config.TELEGRAM_CHAT_ID or "(не задан)"
+            target_status = "задан" if config.TELEGRAM_CHAT_ID else "не задан"
             text = (
                 "🔔 <b>Уведомления</b>\n\n"
-                f"Чат для карточек: <code>{_esc(str(target))}</code>\n"
-                "Карточки приходят только в настроенный приватный чат.\n\n"
+                f"Приватный чат для карточек: {target_status}\n"
+                "Числовой chat ID не отображается в Telegram.\n\n"
                 "✏️ Chat ID задаётся через TELEGRAM_CHAT_ID в .env."
             )
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_settings_menu())
