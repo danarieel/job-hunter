@@ -30,7 +30,16 @@ def is_sensitive_path(path: str) -> bool:
         return True
     if basename in _SENSITIVE_BASENAMES or basename.startswith("service-account"):
         return True
-    if any(part in {".aws", ".ssh", ".sessions", "dumps", "backups", "exports"} for part in PurePosixPath(normalized).parts):
+    sensitive_directories = {
+        ".aws",
+        ".secrets",
+        ".ssh",
+        ".sessions",
+        "backups",
+        "dumps",
+        "exports",
+    }
+    if any(part in sensitive_directories for part in PurePosixPath(normalized).parts):
         return True
     return _SENSITIVE_SUFFIX.search(basename) is not None
 
