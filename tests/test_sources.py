@@ -317,3 +317,58 @@ async def test_late_failure_extends_open_circuit_recovery_window() -> None:
     assert await cb.can_execute() is False
     await asyncio.sleep(0.03)
     assert await cb.can_execute() is True
+
+
+
+@pytest.mark.asyncio
+async def test_hh_source_refreshes_oauth_token_after_401(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from modules.sources.hh import HHSource
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self.payload = payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError("HTTP error")
+
+        def json(self):
+            return self.payload
+
+    class FakeHTTPClient:
+        def __init__(self):
+            self.responses = [
+                FakeResponse(401, {}),
+                FakeResponse(200, {"items": []}),
+            ]
+            self.headers = []
+
+        async def get(self, url, params, headers):
+            self.headers.append(headers)
+            return self.responses.pop(0)
+
+    source = HHSource()
+    fake_client = FakeHTTPClient()
+    source._client = fake_client
+    monkeypatch.setattr("config.HH_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr("config.HH_CLIENT_SECRET", "synthetic-secret")
+    monkeypatch.setattr(
+        source,
+        "auth_headers",
+        AsyncMock(side_effect=[
+            {"Authorization": "Bearer stale-token"},
+            {"Authorization": "Bearer fresh-token"},
+        ]),
+    )
+
+    vacancies = await source.fetch_vacancies("DevOps")
+
+    assert vacancies == []
+    assert fake_client.headers == [
+        {"Authorization": "Bearer stale-token"},
+        {"Authorization": "Bearer fresh-token"},
+    ]
+    assert source.auth_headers.await_count == 2
