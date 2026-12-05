@@ -28,6 +28,7 @@ docs/
 *.bak
 *.log
 .tg_session*
+.sessions/
 *.session
 *.session-*
 *.pem
