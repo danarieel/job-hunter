@@ -150,6 +150,12 @@ class CircuitBreaker:
                 self._failures = 0
                 self._last_failure = None
 
+    async def release_probe(self) -> None:
+        """Release a half-open slot when a probe is cancelled before completion."""
+        async with self._lock:
+            if self._state == "half-open" and self._half_open_calls > 0:
+                self._half_open_calls -= 1
+
     async def record_failure(self) -> None:
         """Open or reopen the breaker after a failed request/probe."""
         async with self._lock:
@@ -218,7 +224,7 @@ class BaseSource(abc.ABC):
             timeout=self.timeout,
             proxy=self._proxy,
             headers=self._headers,
-            follow_redirects=True,
+            follow_redirects=False,
         )
         return self
 
@@ -239,13 +245,15 @@ class BaseSource(abc.ABC):
             self._stats["circuit_open"] += 1
             raise CircuitOpenError(f"Circuit breaker open for {self.SOURCE_KEY}")
 
-        await self.rate_limiter.acquire()
-
         try:
+            await self.rate_limiter.acquire()
             vacancies = await self._fetch_with_retry(query, page, per_page, **extra_params)
             self._stats["success"] += 1
             await self.circuit.record_success()
             return vacancies
+        except asyncio.CancelledError:
+            await self.circuit.release_probe()
+            raise
         except RateLimitError:
             self._stats["rate_limited"] += 1
             await self.circuit.record_failure()
