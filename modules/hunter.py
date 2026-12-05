@@ -327,59 +327,81 @@ async def harvest_all_sources(db, sources=None):
             if processed >= config.MAX_VACANCIES_PER_CYCLE:
                 break
             try:
-                source = get_source(key)
-                if key == "telegram":
-                    queries = list(source.channels)
-                else:
-                    queries = list(config.HH_QUERIES or ["DevOps", "SRE"])
+                source_kwargs = {"proxy": config.HH_PROXY} if key == "hh" and config.HH_PROXY else {}
+                source = get_source(key, **source_kwargs)
+                queries = list(source.channels) if key == "telegram" else list(config.HH_QUERIES or ["DevOps", "SRE"])
+                page_count = config.HH_MAX_PAGES if key == "hh" else 1
                 async with source:
                     for query in queries:
                         if processed >= config.MAX_VACANCIES_PER_CYCLE:
                             break
-                        try:
-                            vacancies = await source.search(query=query, page=0, per_page=50)
-                        except Exception as exc:
-                            log.warning(
-                                "Source %s query %r failed: %s",
-                                key,
-                                query,
-                                security.mask_text(str(exc)),
-                            )
-                            continue
-                        for vacancy in vacancies:
-                            if processed >= config.MAX_VACANCIES_PER_CYCLE:
+                        for page in range(page_count):
+                            remaining = config.MAX_VACANCIES_PER_CYCLE - processed
+                            if remaining <= 0:
                                 break
-                            processed += 1
-                            if db.is_seen(vacancy.id):
-                                continue
-                            vacancy_data = vacancy.to_db_dict()
-                            vacancy_data["source"] = key
+                            per_page = (
+                                min(config.HH_PER_PAGE, remaining)
+                                if key == "hh"
+                                else min(50, remaining)
+                            )
+                            extra_params = (
+                                {"experience": config.HH_EXPERIENCE}
+                                if key == "hh" and config.HH_EXPERIENCE
+                                else {}
+                            )
                             try:
-                                if not await _stage1(client, vacancy_data):
-                                    db.add_rejected(vacancy_data, reason="stage1")
-                                    continue
-                                enriched = await _stage2(
-                                    client,
-                                    vacancy_data,
-                                    resume_text,
-                                    feedback=feedback,
+                                vacancies = await source.search(
+                                    query=query,
+                                    page=page,
+                                    per_page=per_page,
+                                    **extra_params,
                                 )
-                                score = int(enriched.get("score") or 0)
-                            except (LLMResponseError, ValueError, TypeError) as exc:
+                            except Exception as exc:
                                 log.warning(
-                                    "Deferring vacancy %s after invalid LLM response: %s",
-                                    security.mask_text(vacancy.id),
+                                    "Source %s query %r page %d failed: %s",
+                                    key,
+                                    query,
+                                    page,
                                     security.mask_text(str(exc)),
                                 )
-                                continue
-                            if score < config.SCORE_THRESHOLD:
-                                enriched["score"] = score
-                                db.add_rejected(vacancy_data, reason="stage2_score")
-                                continue
-                            vacancy_data.update(enriched)
-                            vacancy_data["cover_letter"] = ""
-                            if db.add_vacancy(vacancy_data):
-                                total_added += 1
+                                break
+
+                            for vacancy in vacancies:
+                                if processed >= config.MAX_VACANCIES_PER_CYCLE:
+                                    break
+                                processed += 1
+                                if db.is_seen(vacancy.id):
+                                    continue
+                                vacancy_data = vacancy.to_db_dict()
+                                vacancy_data["source"] = key
+                                try:
+                                    if not await _stage1(client, vacancy_data):
+                                        db.add_rejected(vacancy_data, reason="stage1")
+                                        continue
+                                    enriched = await _stage2(
+                                        client,
+                                        vacancy_data,
+                                        resume_text,
+                                        feedback=feedback,
+                                    )
+                                    score = enriched["score"]
+                                except (LLMResponseError, ValueError, TypeError) as exc:
+                                    log.warning(
+                                        "Deferring vacancy %s after invalid LLM response: %s",
+                                        security.mask_text(vacancy.id),
+                                        security.mask_text(str(exc)),
+                                    )
+                                    continue
+                                if score < config.SCORE_THRESHOLD:
+                                    db.add_rejected(vacancy_data, reason="stage2_score")
+                                    continue
+                                vacancy_data.update(enriched)
+                                vacancy_data["cover_letter"] = ""
+                                if db.add_vacancy(vacancy_data):
+                                    total_added += 1
+
+                            if len(vacancies) < per_page:
+                                break
             except Exception as exc:
                 log.warning(
                     "Failed to harvest source %s: %s",
