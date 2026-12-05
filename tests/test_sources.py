@@ -194,3 +194,42 @@ def test_source_rejects_zero_timeout_and_retry_count():
         _MockSource(max_retries=0)
     with pytest.raises(ValueError):
         _MockSource(rate_limit=0)
+
+
+
+def test_hh_parser_tolerates_malformed_optional_fields() -> None:
+    source = get_source("hh")
+    vacancy = source._parse_item({
+        "id": 123,
+        "name": "SRE",
+        "employer": "unexpected-string",
+        "salary": "unexpected-string",
+        "snippet": None,
+        "area": [],
+        "experience": "unexpected-string",
+        "work_format": ["REMOTE"],
+        "created_at": "not-a-date",
+    })
+
+    assert vacancy is not None
+    assert vacancy.id == "hh:123"
+    assert vacancy.title == "SRE"
+    assert vacancy.employer == ""
+    assert vacancy.salary_min is None
+    assert vacancy.remote is True
+    assert vacancy.posted_at is None
+    assert source._parse_item({"name": "missing id"}) is None
+
+
+@pytest.mark.asyncio
+async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
+    from modules.sources import get_source
+    import config
+
+    monkeypatch.setattr(config, "HH_ACCESS_TOKEN", "synthetic-token")
+    monkeypatch.setattr(config, "HH_TOKEN_EXPIRES_AT", 0)
+    monkeypatch.setattr(config, "HH_CLIENT_ID", "")
+    monkeypatch.setattr(config, "HH_CLIENT_SECRET", "")
+    source = get_source("hh")
+
+    assert await source._auth_headers() == {"Authorization": "Bearer synthetic-token"}
