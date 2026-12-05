@@ -74,13 +74,14 @@ def _safe_url(value: object, source: str) -> str:
     return value.strip()
 
 
-def _is_allowed_chat(chat_id: int, chat_type: str) -> bool:
+def _is_allowed_chat(chat_id: int, chat_type: object) -> bool:
     """Allow only the configured positive private-chat ID."""
     try:
         owner_chat_id = int(config.TELEGRAM_CHAT_ID)
     except (TypeError, ValueError):
         return False
-    return owner_chat_id > 0 and chat_type == "private" and chat_id == owner_chat_id
+    normalized_type = getattr(chat_type, "value", chat_type)
+    return owner_chat_id > 0 and normalized_type == "private" and chat_id == owner_chat_id
 
 
 class OwnerMiddleware(BaseMiddleware):
@@ -90,7 +91,7 @@ class OwnerMiddleware(BaseMiddleware):
         chat = getattr(event, "chat", None)
         if chat is None and isinstance(event, types.CallbackQuery) and event.message:
             chat = event.message.chat
-        if chat is None or not _is_allowed_chat(chat.id, str(chat.type)):
+        if chat is None or not _is_allowed_chat(chat.id, chat.type):
             if isinstance(event, types.CallbackQuery):
                 await event.answer("Доступ запрещён.", show_alert=True)
             elif isinstance(event, types.Message):
@@ -269,12 +270,6 @@ def register_handlers(dispatcher: Dispatcher) -> None:
 
     @dispatcher.message(Command("start"))
     async def cmd_start(m: types.Message):
-        # remember this chat so the bot can deliver cards here later
-        if db:
-            try:
-                db.set_setting("chat_id", str(m.chat.id))
-            except Exception:
-                pass
         await m.answer(
             "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
             "Используй /help для списка команд.",
@@ -701,12 +696,12 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:notify":
-            target = db.get_setting("chat_id") or config.TELEGRAM_CHAT_ID or "(не задан)"
+            target = config.TELEGRAM_CHAT_ID or "(не задан)"
             text = (
                 "🔔 <b>Уведомления</b>\n\n"
                 f"Чат для карточек: <code>{_esc(str(target))}</code>\n"
-                "Карточки приходят автоматически после каждого сбора.\n\n"
-                "✏️ Chat ID сохраняется при команде /start."
+                "Карточки приходят только в настроенный приватный чат.\n\n"
+                "✏️ Chat ID задаётся через TELEGRAM_CHAT_ID в .env."
             )
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_settings_menu())
             await q.answer()
@@ -1004,5 +999,7 @@ def setup(bot: Bot, dispatcher: Dispatcher, database: Database) -> None:
     bot_instance = bot
     global_dp = dispatcher
     db = database
+    dispatcher.message.outer_middleware(OwnerMiddleware())
+    dispatcher.callback_query.outer_middleware(OwnerMiddleware())
     register_handlers(dispatcher)
     log.info("Bot dispatcher configured.")
