@@ -117,7 +117,7 @@ async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: 
             if i + 1 == attempts:
                 raise
             wait = backoff * (2 ** i)
-            log.warning("Request error %s, retry in %.1fs: %s", security.mask_text(str(e)), wait)
+            log.warning("Request error %s, retry in %.1fs", security.mask_text(str(e)), wait)
             await asyncio.sleep(wait)
     return None  # unreachable
 
