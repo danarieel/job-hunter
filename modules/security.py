@@ -72,7 +72,7 @@ _SECRET_PATTERNS = (
     re.compile(r"(?i)https?://[^\s/@:]+:[^\s/@]+@"),
     re.compile(
         r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
-        r"[\\s\\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+        r"[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
     ),
 )
 _EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
