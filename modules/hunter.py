@@ -401,7 +401,14 @@ async def harvest_all_sources(db, sources=None):
     selected = [
         key for key in selected
         if (key != "habr" or (include_habr and config.HABR_ACCESS_TOKEN and config.HABR_API))
-        and (key != "telegram" or config.USE_TELEGRAM_CHANNELS)
+        and (
+            key != "telegram"
+            or (
+                config.USE_TELEGRAM_CHANNELS
+                and config.TELEGRAM_API_ID
+                and config.TELEGRAM_API_HASH
+            )
+        )
     ]
     total_added = 0
     processed = 0
