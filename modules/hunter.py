@@ -8,10 +8,13 @@ Fallback source: synthetic vacancies generated locally from config.HH_QUERIES
 from __future__ import annotations
 
 import asyncio
+import html
+import ipaddress
 import json
 import logging
 import random
 import re
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -30,24 +33,6 @@ STOP_WORDS = [
     "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
     "оператор", "кассир", "курьер", "охранник", "бухгалтер",
 ]
-
-async def _request_with_retry(client: httpx.AsyncClient, method: callable, url: str, **kwargs):
-    """Execute request with exponential backoff (3 attempts)."""
-    attempts = kwargs.pop('retries', 3)
-    backoff = kwargs.pop('backoff', 1.5)
-    for i in range(attempts):
-        try:
-            resp = await method(url, **kwargs)
-            resp.raise_for_status()
-            return resp
-        except (httpx.RequestError, httpx.HTTPStatusError) as e:
-            if i + 1 == attempts:
-                raise
-            wait = backoff * (2 ** i)
-            log.warning("Request error %s, retry in %.1fs", security.mask_text(str(e)), wait)
-            await asyncio.sleep(wait)
-    return None  # unreachable
-
 
 def _load_prompt(path: str) -> str:
     with open(path, encoding="utf-8") as f:
@@ -148,17 +133,52 @@ async def _ollama(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dic
 
 
 async def _fetch_resume_text(url: str) -> str:
-    """Fetch personal resume page and strip HTML tags (with retries)."""
+    """Fetch a public HTTPS resume page with redirect and response-size limits."""
+    if not url:
+        return config.RESUME_TEXT
+
     try:
-        async with httpx.AsyncClient() as client:
-            r = await _request_with_retry(client, client.get, url, timeout=30)
-            r.raise_for_status()
-            raw = r.text
+        parsed = urlsplit(url)
+        hostname = (parsed.hostname or "").casefold()
+        if (
+            parsed.scheme.casefold() != "https"
+            or not hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or hostname == "localhost"
+            or hostname.endswith((".localhost", ".local"))
+        ):
+            raise ValueError("resume URL must be a public HTTPS URL without credentials")
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            address = None
+        if address is not None and not address.is_global:
+            raise ValueError("resume URL must not target a private or reserved IP address")
+
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
+            for attempt in range(3):
+                try:
+                    async with client.stream("GET", url) as response:
+                        response.raise_for_status()
+                        content = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            content.extend(chunk)
+                            if len(content) > 1_000_000:
+                                raise ValueError("resume page exceeds the 1 MB response limit")
+                        raw = bytes(content).decode(response.encoding or "utf-8", errors="replace")
+                    break
+                except (httpx.RequestError, httpx.HTTPStatusError):
+                    if attempt == 2:
+                        raise
+                    await asyncio.sleep(2**attempt)
+
+        raw = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", raw)
         clean = re.sub(r"<[^>]+>", " ", raw)
         clean = re.sub(r"\s+", " ", clean).strip()
-        return clean
-    except Exception as e:
-        log.warning("Failed to fetch resume %s: %s", security.mask_text(url), security.mask_text(str(e)))
+        return clean[:50_000]
+    except Exception as exc:
+        log.warning("Resume fetch failed: %s", security.mask_text(str(exc)))
         return config.RESUME_TEXT
 
 
