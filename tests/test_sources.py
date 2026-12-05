@@ -283,6 +283,7 @@ async def test_cancelled_half_open_source_request_releases_probe_slot() -> None:
             return []
 
     source = BlockingSource(rate_limit=100)
+    source.circuit.failure_threshold = 1
     await source.circuit.record_failure()
     await asyncio.sleep(0.02)
 
