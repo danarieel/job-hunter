@@ -152,3 +152,35 @@ async def test_stage2_prompt_mentions_language_and_traps() -> None:
         }, "resume text")
         prompt_en = mock_llm_en.call_args[0][1]
         assert "английском" in prompt_en
+
+
+
+@pytest.mark.asyncio
+async def test_chat_answer_requires_a_string_answer():
+    client = AsyncMock()
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={"answer": "Synthetic answer"})):
+        assert await hunter.chat_answer(client, "synthetic question") == "Synthetic answer"
+
+    with patch("modules.hunter._llm", new=AsyncMock(return_value={"answer": ["not", "text"]})):
+        assert await hunter.chat_answer(client, "synthetic question") == "Не удалось подготовить ответ."
+
+
+@pytest.mark.asyncio
+async def test_chat_answer_handles_provider_unavailability():
+    client = AsyncMock()
+    with patch(
+        "modules.hunter._llm",
+        new=AsyncMock(side_effect=hunter.LLMResponseError("synthetic provider failure")),
+    ):
+        answer = await hunter.chat_answer(client, "synthetic question")
+
+    assert "временно недоступен" in answer
+
+
+@pytest.mark.asyncio
+async def test_resume_fetch_rejects_non_https_and_private_hosts(monkeypatch):
+    monkeypatch.setattr(hunter.config, "RESUME_TEXT", "Synthetic fallback resume")
+
+    assert await hunter._fetch_resume_text("http://example.test/resume") == "Synthetic fallback resume"
+    assert await hunter._fetch_resume_text("https://127.0.0.1/resume") == "Synthetic fallback resume"
+    assert await hunter._fetch_resume_text("https://localhost/resume") == "Synthetic fallback resume"
