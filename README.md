@@ -183,6 +183,15 @@ The application runs as a non-root user. SQLite data and Telethon sessions are s
 
 ## Tests and Quality Checks
 
+Install development dependencies and run the complete local verification target:
+
+```bash
+make install-dev
+make check
+```
+
+Individual CI-equivalent commands:
+
 ```bash
 python -m compileall -q src tests
 ruff check .
