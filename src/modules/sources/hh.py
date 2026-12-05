@@ -110,14 +110,14 @@ class HHSource(BaseSource):
 
         if self._client is None:
             raise RuntimeError("hh.ru source is not initialized")
-        headers = await self._auth_headers()
+        headers = await self.auth_headers()
         response = await self._client.get(
             f"{self.BASE_URL}/vacancies",
             params=params,
             headers=headers,
         )
         if response.status_code == 401 and config.HH_CLIENT_ID and config.HH_CLIENT_SECRET:
-            headers = await self._auth_headers(force_refresh=True)
+            headers = await self.auth_headers(force_refresh=True)
             response = await self._client.get(
                 f"{self.BASE_URL}/vacancies",
                 params=params,
