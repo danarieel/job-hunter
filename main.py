@@ -209,7 +209,7 @@ async def main(sources: list[str] | None = None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Job Hunter AI Career Agent")
     parser.add_argument("--sources", nargs="+", default=None,
-                        choices=["hh", "habr", "telegram", "synthetic", "all"],
+                        choices=["hh", "telegram", "all"],
                         help="Which sources to harvest (default: all)")
     parser.add_argument("--verify", action="store_true", help="Run verification suite and exit")
     args, _ = parser.parse_known_args(sys.argv[1:])
