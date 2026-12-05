@@ -99,7 +99,8 @@ job-hunter/
 ├── Makefile                # install / test / lint / check
 ├── requirements.txt
 ├── .env.example
-├── docker-compose.yml      # bot service (OpenRouter) + optional ollama profile
+├── Dockerfile-ollama       # pinned, non-root Ollama image
+├── docker-compose.yml      # bot + optional local Ollama profile
 ├── .github/workflows/ci.yml
 ├── modules/
 │   ├── database.py         # SQLite: dedup + statuses
@@ -118,12 +119,23 @@ job-hunter/
     └── test_sources.py
 ```
 
-### Docker (только Ollama)
+### Docker
 
 ```bash
-docker compose up -d
-python main.py
+cp .env.example .env
+# Set TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and OPENROUTER_API_KEY.
+docker compose up -d --build
+docker compose logs -f bot
 ```
+
+For local Ollama, set `USE_OPENROUTER=false` in `.env` and start the optional service:
+
+```bash
+docker compose --profile local-ollama up -d --build
+docker compose exec ollama ollama pull qwen3.5:9b
+```
+
+The bot runs as a non-root user. SQLite data and the Telethon session are stored in the persistent `job_hunter_data` volume. The Ollama model cache uses the separate `ollama_data` volume.
 
 ### Лицензия
 
@@ -230,7 +242,8 @@ job-hunter/
 ├── Makefile                # install / test / lint / check
 ├── requirements.txt
 ├── .env.example
-├── docker-compose.yml      # бот (OpenRouter) + опционально ollama
+├── Dockerfile-ollama       # закреплённый non-root образ Ollama
+├── docker-compose.yml      # бот + опциональный профиль Ollama
 ├── .github/workflows/ci.yml
 ├── modules/
 │   ├── database.py         # SQLite: дедуп + статусы
@@ -262,12 +275,23 @@ TELEGRAM_PHONE=+79990000000
 
 Ключи получаются на [my.telegram.org](https://my.telegram.org). При первом запуске потребуется ввести код входа; после этого создаётся файл `.tg_session`.
 
-### Docker (только Ollama)
+### Docker
 
 ```bash
-docker compose up -d
-python main.py
+cp .env.example .env
+# Set TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID and OPENROUTER_API_KEY.
+docker compose up -d --build
+docker compose logs -f bot
 ```
+
+For local Ollama, set `USE_OPENROUTER=false` in `.env` and start the optional service:
+
+```bash
+docker compose --profile local-ollama up -d --build
+docker compose exec ollama ollama pull qwen3.5:9b
+```
+
+The bot runs as a non-root user. SQLite data and the Telethon session are stored in the persistent `job_hunter_data` volume. The Ollama model cache uses the separate `ollama_data` volume.
 
 ### Лицензия
 
