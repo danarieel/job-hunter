@@ -3,7 +3,7 @@
 import re
 import subprocess
 import sys
-from pathlib import PurePosixPath
+import pathlib
 
 
 _SENSITIVE_SUFFIX = re.compile(
@@ -19,7 +19,7 @@ def is_sensitive_path(path: str) -> bool:
     normalized = path.replace("\\", "/")
     if normalized.startswith("./"):
         normalized = normalized[2:]
-    basename = PurePosixPath(normalized).name.casefold()
+    basename = pathlib.PurePosixPath(normalized).name.casefold()
 
     if normalized == ".env.example":
         return False
