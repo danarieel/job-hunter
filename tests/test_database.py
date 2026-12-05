@@ -211,3 +211,24 @@ def test_reject_vacancy_redacts_personal_data_from_reason(db):
     assert "person@example.test" not in rejected[0]["reason"]
     assert "+1 202 555 0142" not in rejected[0]["reason"]
     assert "[REDACTED]" in rejected[0]["reason"]
+
+
+
+def test_add_rejected_redacts_personal_data_from_reason(db):
+    vacancy = {
+        "id": "redacted-rejected-reason",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://hh.ru/vacancy/456",
+    }
+
+    assert db.add_rejected(
+        vacancy,
+        reason="contact person@example.test, phone +1 202 555 0142",
+    ) is True
+
+    rejected = db.get_rejected()
+    assert len(rejected) == 1
+    assert "person@example.test" not in rejected[0]["reason"]
+    assert "+1 202 555 0142" not in rejected[0]["reason"]
