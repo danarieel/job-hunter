@@ -76,7 +76,15 @@ _SECRET_PATTERNS = (
     ),
 )
 _EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
-_PHONE_PATTERN = re.compile(r"(?<!\w)\+?\d[\d().\s-]{7,}\d(?!\w)")
+_PII_LABEL_PATTERNS = (
+    re.compile(r"(?i)\b(?:full\s+name|first\s+name|last\s+name|name|фио|имя|фамилия)\s*[:=]\s*[^,\n;|]+"),
+    re.compile(r"(?i)\b(?:home\s+address|residential\s+address|домашний\s+адрес|адрес)\s*[:=]\s*[^,\n;|]+"),
+    re.compile(r"(?i)\b(?:date\s+of\s+birth|birth\s+date|dob|дата\s+рождения)\s*[:=]\s*[^,\n;|]+"),
+)
+_PHONE_PATTERN = re.compile(
+    r"(?i)(?:\b(?:phone|mobile|tel|telephone|телефон|мобильный)\s*[:=]?\s*|\+)"
+    r"\s*\+?\d[\d().\s-]{7,}\d"
+)
 
 
 def _normalise_key(key: Any) -> str:
@@ -99,6 +107,8 @@ def mask_text(text: str) -> str:
         return text
     masked = text
     for pattern in _SECRET_PATTERNS:
+        masked = pattern.sub(REDACTED, masked)
+    for pattern in _PII_LABEL_PATTERNS:
         masked = pattern.sub(REDACTED, masked)
     masked = _EMAIL_PATTERN.sub(REDACTED, masked)
     return _PHONE_PATTERN.sub(_mask_phone, masked)
