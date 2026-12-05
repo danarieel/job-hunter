@@ -127,3 +127,65 @@ async def test_generate_cover_letter_returns_llm_result() -> None:
 async def test_generate_cover_letter_empty_when_no_vacancy() -> None:
     """_generate_cover_letter returns empty string for empty vacancy."""
     assert await tg_bot._generate_cover_letter({}) == ""
+
+
+
+def test_owner_chat_requires_exact_private_chat_id() -> None:
+    with patch("bot.config.TELEGRAM_CHAT_ID", "123456"):
+        assert tg_bot._is_allowed_chat(123456, "private") is True
+        assert tg_bot._is_allowed_chat(123456, "group") is False
+        assert tg_bot._is_allowed_chat(-123456, "private") is False
+        assert tg_bot._is_allowed_chat(999999, "private") is False
+
+    with patch("bot.config.TELEGRAM_CHAT_ID", "CHANGE_ME"):
+        assert tg_bot._is_allowed_chat(123456, "private") is False
+
+
+def test_format_card_uses_canonical_hh_url_and_escapes_untrusted_html() -> None:
+    card = tg_bot._format_card({
+        "id": "hh:12345",
+        "source": "hh",
+        "title": "<img src=x onerror=alert(1)>",
+        "employer": "Acme & Co",
+        "score": "8",
+        "verdict": "<b>untrusted</b>",
+        "cover_letter": "hello <script>alert(1)</script>",
+        "url": "https://hh.ru/vacancy/12345",
+    })
+
+    assert "https://hh.ru/vacancy/12345" in card
+    assert "<img" not in card
+    assert "<script>" not in card
+    assert "&lt;img" in card
+    assert "&lt;b&gt;untrusted&lt;/b&gt;" in card
+
+
+def test_format_card_rejects_unsafe_urls_and_malformed_scores() -> None:
+    card = tg_bot._format_card({
+        "id": "not-a-number",
+        "source": "telegram",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "score": "<b>10</b>",
+        "url": "javascript:alert(1)",
+    })
+
+    assert "javascript:" not in card
+    assert "href=" not in card
+    assert "<b>10</b>" not in card
+    assert "—/10" in card
+
+
+
+def test_safe_url_rejects_host_spoofing_and_credentials() -> None:
+    assert tg_bot._safe_url("https://hh.ru.evil.example/vacancy/1", "hh") == ""
+    assert tg_bot._safe_url("https://user:password@hh.ru/vacancy/1", "hh") == ""
+    assert tg_bot._safe_url("http://hh.ru/vacancy/1", "hh") == ""
+
+
+def test_score_value_rejects_invalid_values() -> None:
+    assert tg_bot._score_value(8) == 8
+    assert tg_bot._score_value("7") == 7
+    assert tg_bot._score_value(True) is None
+    assert tg_bot._score_value("<b>10</b>") is None
+    assert tg_bot._score_value(11) is None

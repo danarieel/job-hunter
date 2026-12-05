@@ -1,274 +1,250 @@
-# Job Hunter — AI Career Agent
+# Job Hunter
 
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![aiogram](https://img.shields.io/badge/aiogram-3.x-2AABEE)](https://docs.aiogram.dev/)
-[![OpenRouter](https://img.shields.io/badge/OpenRouter-free-blue)](https://openrouter.ai/)
-[![License](https://img.shields.io/badge/License-MIT-green)](https://github.com/danarieel)
+## Description
 
-**🌐 Languages / Языки:** [English](#english) · [Русский](#russian)
+An adapter-based job discovery pipeline for infrastructure and software operations roles. It collects vacancies, evaluates them with a configured LLM provider, stores results in SQLite, and delivers shortlisted vacancies to one configured private Telegram chat.
 
----
+The default collector is hh.ru. Telegram channel collection is optional and requires explicit configuration. Habr Career collection is disabled until a compliant non-persistent integration is implemented. The application does not fabricate vacancies when a source is unavailable. The `--demo` command uses synthetic fixtures in a temporary database.
 
-<a id="english"></a>
-## 🇬🇧 English
+## Stack
 
-An automated job‑hunting pipeline for IT/infrastructure roles. It fetches vacancies from hh.ru and other sources (Habr, Telegram channels), filters them with a two‑stage LLM pipeline (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — free cloud model, no local Ollama needed), and sends finalist cards to Telegram. The cover letter is generated **only after you tap “✅ Approve”** (deep evaluation in the vacancy's own language, with full context and trap-phrase handling), so the LLM is not spent on uninteresting vacancies. If no HH token, it uses **synthetic vacancies** generated from your queries (SRE, Infrastructure, Linux SysAdmin...).
+- Python 3.10+
+- aiogram 3
+- httpx and tenacity
+- SQLite
+- OpenRouter or local Ollama
+- Optional Telethon session for Telegram channels
+- Docker Compose
 
-> **No hh.ru token? No problem.** If the hh.ru token is missing or the API is blocked (DDoS‑Guard), the pipeline automatically switches to a built‑in **synthetic vacancy generator** (derived from `HH_QUERIES`) so the stage1 → stage2 → Telegram flow keeps working end‑to‑end for testing/demo.
+## Features
 
-### How it works
+- Source adapters with rate limiting, retries, and a circuit breaker
+- OAuth token refresh for hh.ru when client credentials are configured
+- Opt-in Telegram channel collection using an existing authorized session
+- Two-stage LLM evaluation with strict JSON validation
+- Deferral of vacancies when an LLM provider is unavailable
+- Atomic cross-table vacancy deduplication
+- Telegram HTML escaping, validated source links, and private-chat owner authorization
+- Secret and PII redaction before LLM requests and in diagnostic logs
+- SQLite data and Telegram sessions stored outside the application image
+- Non-root Docker containers and persistent named volumes
 
-1. **Scraping** — `modules/sources/` pluggable sources fetch vacancies from job boards. The default source is hh.ru via the REST API; additional sources (e.g. Habr) can be registered via `BaseSource`. If a source is unavailable, it falls back to synthetic vacancies generated from the same query list.
-2. **Deduplication** — `database.py` stores vacancy IDs in SQLite, so no duplicate ever reaches you.
-3. **Two‑stage filtering** —
-   * **Stage 1 (fast)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) checks the vacancy against a hard stop‑word list and a relevance prompt → `{"relevant": true/false}`.
-   * **Stage 2 (deep)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) compares the vacancy against your full resume (`RESUME_TEXT` / `RESUME_URL`), assigns a score **1–10**, and writes a pros/cons verdict. The grounded cover letter (in the vacancy's own language, with full context and trap-phrase handling) is generated separately — after you tap **✅ Approve**
-4. **Telegram delivery** — `bot.py` (aiogram 3) posts a card with title, company, score, verdict and inline buttons; after **✅ Approve** it sends the generated cover letter to your chat.
+## Quick Start
 
-### Pluggable sources (multi-source)
-
-The pipeline is not hard‑wired to one source. The framework lives in `modules/sources/`:
-
-- `BaseSource` — abstract source with `fetch_vacancies(query, page, per_page, **extra)`, integrated with `RateLimiter` (token bucket), retries (tenacity) and a `CircuitBreaker` (auto‑recovery).
-- Sources are registered with the `@register_source` decorator and resolved via `_SOURCE_REGISTRY` / `get_source(key)` / `list_sources()`.
-- `harvest_all_sources(db, sources)` iterates over selected sources and runs the full stage1 → stage2 → Telegram flow per source, with dedup and persistence.
-
-Run harvest on specific source(s) only:
-
-```bash
-python main.py --once --sources hh
-python main.py --once --sources habr
-python main.py --once --sources all
-```
-
-### Quick start
+1. Create a Telegram bot and obtain its token.
+2. Obtain the numeric ID of the private Telegram chat that should receive notifications.
+3. Create an OpenRouter API key, or configure local Ollama.
+4. Configure the application:
 
 ```bash
 git clone https://github.com/danarieel/job-hunter.git
 cd job-hunter
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
+cp .env.example .env
+```
 
-cp .env.example .env   # fill in your Telegram token and chat ID
+5. Edit `.env`. At minimum, set:
+
+```env
+TELEGRAM_BOT_TOKEN=...
+TELEGRAM_CHAT_ID=...
+OPENROUTER_API_KEY=...
+```
+
+`TELEGRAM_CHAT_ID` must be a positive numeric ID for a private chat. The bot does not let arbitrary users claim the delivery destination through `/start`.
+
+6. Start the application:
+
+```bash
 python main.py
 ```
 
-The bot uses **OpenRouter** by default (no local Ollama needed). Set your free API key in `.env`:
+OpenRouter is selected by default. The example uses the standard (not `:free`) Nemotron 3.5 Lightning endpoint; paid inference may incur charges. Check current model pricing and provider data policies before sending resume content. Do not send resumes, credentials, or other personal/confidential data to free endpoints: some free providers explicitly prohibit that use. If `USE_OPENROUTER=true` and the API key is missing, the application reports a configuration error; it does not silently switch providers.
 
-```bash
-export OPENROUTER_API_KEY=...   # get free key at https://openrouter.ai
-```
+## Environment
 
-To use a **local Ollama** instead, set `USE_OPENROUTER=false` and pull the model:
+| Variable | Purpose |
+| --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Telegram Bot API token |
+| `TELEGRAM_CHAT_ID` | Positive numeric ID of the authorized private chat |
+| `TELEGRAM_PROXY` | Optional proxy for Telegram Bot API |
+| `USE_OPENROUTER` | Select OpenRouter when true, Ollama when false |
+| `OPENROUTER_API_KEY` | OpenRouter credential |
+| `OPENROUTER_BASE_URL` | OpenRouter-compatible API base URL |
+| `OPENROUTER_MODEL_STAGE1` | Model used for relevance filtering |
+| `OPENROUTER_MODEL_STAGE2` | Model used for vacancy evaluation |
+| `OPENROUTER_TIMEOUT` | OpenRouter request timeout in seconds |
+| `SCORE_THRESHOLD` | Minimum accepted LLM score, from 1 to 10 |
+| `OLLAMA_URL` | Ollama `/api/generate` endpoint |
+| `OLLAMA_TIMEOUT` | Local LLM request timeout in seconds |
+| `MODEL_STAGE1`, `MODEL_STAGE2` | Local Ollama model names |
+| `DB_PATH` | SQLite database path |
+| `HARVEST_INTERVAL` | Harvest interval in seconds |
+| `MAX_VACANCIES_PER_CYCLE` | Maximum vacancies processed per cycle |
+| `HH_QUERIES` | Comma-separated hh.ru search terms |
+| `HH_EXPERIENCE` | hh.ru experience filter |
+| `HH_PER_PAGE`, `HH_MAX_PAGES` | hh.ru pagination limits |
+| `HH_PROXY` | Optional proxy for hh.ru requests |
+| `HH_TOKEN_EXPIRES_AT` | Expiry timestamp for a pre-issued hh.ru token |
+| `HH_CLIENT_ID`, `HH_CLIENT_SECRET` | Optional hh.ru OAuth client credentials |
+| `HH_ACCESS_TOKEN` | Optional pre-issued hh.ru access token |
+| `RESUME_TEXT` | Resume text supplied directly |
+| `RESUME_URL` | Optional public HTTPS resume page |
+| `USE_TELEGRAM_CHANNELS` | Explicit opt-in for Telegram channel collection |
+| `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | Telethon API credentials |
+| `TELEGRAM_SESSION_PATH` | Path to an already-authorized Telethon session |
+| `TG_CHANNELS` | Comma-separated public channel usernames |
 
-```bash
-ollama pull qwen3.5:9b
-```
+Copy `.env.example` to `.env` and replace placeholders locally. Never commit `.env`, real resume data, API credentials, Telegram session files, SQLite databases, or database backups.
 
-### Demo / testing without an hh.ru token
+## Source Configuration
 
-No `HH_ACCESS_TOKEN`? The bot still runs end‑to‑end. Every harvest cycle falls back to **synthetic vacancies** generated from `HH_QUERIES`, so stage1 → stage2 → Telegram stays fully functional:
+### hh.ru
 
-```bash
-python main.py --demo      # insert + send synthetic cards right away
-python main.py --check     # connectivity / model diagnostics
-python main.py --once      # single harvest cycle (real or synthetic)
-```
+hh.ru is the default source. Public vacancy access may work without OAuth credentials, subject to API access limits. Configure `HH_CLIENT_ID` and `HH_CLIENT_SECRET` when using an OAuth application. The adapter refreshes its access token after an authentication failure.
 
-### Commands
+### Habr Career
 
-| Command | Description |
-|---------|-------------|
-| `/start` | Greeting + save this chat for delivery |
-| `/help` | Full command reference |
-| `/status` | List current `new` / `sent` vacancies |
-| `/rejected` | Recently rejected vacancies with reasons |
-| `/stats` | Database stats (new/sent/approved/skipped/rejected) |
-| `/approve <id>` | Mark as approved + generate personalised cover letter |
-| `/skip <id>` | Mark as skipped |
+Habr Career collection is disabled. Its official API requires application activation and OAuth 2.0, limits requests to user-initiated actions, and restricts persistent storage of retrieved materials. The current pipeline stores vacancies in SQLite, so enabling this adapter would not be compliant. Re-enable it only after implementing a user-triggered, non-persistent flow against the activated application's current documentation. <https://career.habr.com/info/legal/api_rules>
 
-### Project layout
+### Telegram Channels
 
-```
-job-hunter/
-├── main.py                 # entry point + background harvest loop
-├── config.py               # all settings (env, prompt paths)
-├── bot.py                  # aiogram 3 bot
-├── pyproject.toml          # packaging + ruff config
-├── Makefile                # install / test / lint / check
-├── requirements.txt
-├── .env.example
-├── docker-compose.yml      # bot service (OpenRouter) + optional ollama profile
-├── .github/workflows/ci.yml
-├── modules/
-│   ├── database.py         # SQLite: dedup + statuses
-│   ├── hunter.py           # source-agnostic harvest + OpenRouter filtering
-│   ├── sources/
-│   │   ├── __init__.py     # BaseSource, RateLimiter, CircuitBreaker, registry
-│   │   ├── hh.py           # hh.ru source adapter
-│   │   └── habr.py         # habr.com source adapter
-│   │   └── prompts/
-│   │       ├── stage1_9b.md
-│   │       └── stage2_9b.md
-│   └── verify.py            # self-verification suite
-└── tests/
-    ├── test_database.py
-    ├── test_hunter.py
-    └── test_sources.py
-```
-
-### Docker (только Ollama)
-
-```bash
-docker compose up -d
-python main.py
-```
-
-### Лицензия
-
-MIT © danarieel
-
----
-
-<a id="russian"></a>
-## 🇷🇺 Русский
-
-Автоматизированный пайплайн поиска работы для IT/инфраструктуры. Забирает вакансии с hh.ru и других источников (Habr, Telegram-каналы), фильтрует их двухэтапной LLM‑обработкой (**OpenRouter / `nvidia/nemotron-3.5-lightning:free`** — бесплатная облачная модель, локального Ollama не требуется) и присылает в Telegram карточки финалистов. Сопроводительное письмо генерируется **только после нажатия «✅ Одобрить»** (deep-оценка с учётом языка вакансии и контекста письма), чтобы не тратить LLM-слои на нерелевантные вакансии. Если нет токена HH, бот использует **синтетические вакансии**, генерируемые из ваших запросов (SRE, Infrastructure, Linux SysAdmin...).
-
-Вам остаётся нажать **✅ Одобрить** или **⏭️ Скип**.
-
-После нажатия **✅ Одобрить** бот запускает deep-оценку (stage 2) именно для этой вакансии: подставляет её в контекст (полное описание, стек, ссылку), пишет сопроводительное письмо на языке самой вакансии и отправляет его вам в чат. После **⏭️ Скип** — ничего не генерируется.
-
-> **No hh.ru token?** Без токена HH бот работает без ошибок. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
-
-### Как это работает
-
-1. **Сбор** — источники из `modules/sources/` забирают вакансии. По умолчанию hh.ru через REST API; дополнительные источники (например, Habr) регистрируются через `BaseSource`. Если источник недоступен, используется **синтетический генератор** на основе списка запросов.
-2. **Дедупликация** — `database.py` хранит ID вакансий в SQLite, поэтому дубликаты не приходят повторно.
-3. **Двухэтапная фильтрация** —
-   * **Этап 1 (быстрый)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) проверяет вакансию по жёсткому списку стоп‑слов и промпту релевантности → `{"relevant": true/false}`.
-   * **Этап 2 (глубокий)** — `nvidia/nemotron-3.5-lightning:free` (OpenRouter) сопоставляет вакансию с полным резюме из `RESUME_URL` (по умолчанию `https://danarieel.github.io`, используется как эталон), ставит оценку **1–10** и пишет вердикт (плюсы/минусы). Сопроводительное письмо (на языке вакансии, с учётом контекста и без «ловушек» работодателя) генерируется отдельно — после нажатия **✅ Одобрить**.
-4. **Telegram** — `bot.py` (aiogram 3) отправляет карточку с названием, компанией, оценкой, вердиктом и кнопками.
-
-### Плагин источников (мульти-источники)
-
-Архитектура не жёстко привязана к одному источнику. Фреймворк в `modules/sources/`:
-
-- `BaseSource` — абстрактный источник с `fetch_vacancies(query, page, per_page, **extra)`, интегрирован с `RateLimiter` (токен‑бакет), ретраями (tenacity) и `CircuitBreaker` (авто‑восстановление).
-- Источники регистрируются декоратором `@register_source`, доступны через `_SOURCE_REGISTRY` / `get_source(key)` / `list_sources()`.
-- `harvest_all_sources(db, sources)` перебирает выбранные источники и для каждого запускает полный цикл stage1 → stage2 → Telegram, с дедупликацией и сохранением.
-
-Запуск сбора только по нужным источникам:
-
-```bash
-python main.py --once --sources hh
-python main.py --once --sources habr
-python main.py --once --sources all
-```
-
-### Быстрый старт
-
-```bash
-git clone https://github.com/danarieel/job-hunter.git
-cd job-hunter
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-cp .env.example .env   # укажите TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID и, при необходимости, TELEGRAM_PROXY
-python main.py
-```
-
-Бот использует **OpenRouter** по умолчанию (локальный Ollama не нужен). Укажите бесплатный API-ключ в `.env`:
-
-```bash
-export OPENROUTER_API_KEY=...  # get free key at https://openrouter.ai
-```
-
-Для локального Ollama: `USE_OPENROUTER=false` и `ollama pull qwen3.5:9b`.
-
-Если `api.telegram.org` недоступен из вашей сети, укажите `TELEGRAM_PROXY` (прокси для Telegram Bot API):
-
-```bash
-TELEGRAM_PROXY=http://user:pass@host:port
-# или socks5://host:port
-```
-
-Без `TELEGRAM_PROXY` бот будет пытаться подключиться напрямую и может ловить `Request timeout` (особенно в сетях с фильтрацией Telegram).
-
-### Демо / тестирование без токена hh.ru
-
-Без токена `HH_ACCESS_TOKEN` бот работает. Каждый цикл сбора автоматически заменяется **синтетическими вакансиями** из списка запросов.
-
-```bash
-python main.py --demo      # вставить + отправить синтетические карточки
-python main.py --check     # диагностика подключения / модели
-python main.py --once      # один цикл сбора (реальный или синтетический)
-```
-
-### Команды
-
-| Команда | Описание |
-|---------|----------|
-| `/start` | Приветствие и сохранение чата |
-| `/help` | Полный справочник команд |
-| `/status` | Список текущих `new` / `sent` вакансий |
-| `/rejected` | Недавно отклонённые вакансии с причинами |
-| `/stats` | Статистика базы (new/sent/approved/skipped/rejected) |
-| `/approve <id>` | Пометить как одобренную и сгенерировать сопроводительное письмо |
-| `/skip <id>` | Пометить как пропущенную |
-
-### Структура проекта
-
-```
-job-hunter/
-├── main.py                 # точка входа + фоновый цикл сбора
-├── config.py               # настройки (env, пути к промптам)
-├── bot.py                  # бот на aiogram 3
-├── pyproject.toml          # упаковка + конфиг ruff
-├── Makefile                # install / test / lint / check
-├── requirements.txt
-├── .env.example
-├── docker-compose.yml      # бот (OpenRouter) + опционально ollama
-├── .github/workflows/ci.yml
-├── modules/
-│   ├── database.py         # SQLite: дедуп + статусы
-│   ├── hunter.py           # сбор + фильтрация OpenRouter
-│   ├── sources/
-│   │   ├── __init__.py     # BaseSource, RateLimiter, CircuitBreaker, registry
-│   │   ├── hh.py           # адаптер hh.ru
-│   │   └── habr.py         # адаптер habr.com
-│   │   └── prompts/
-│   │       ├── stage1_9b.md
-│   │       └── stage2_9b.md
-│   └── verify.py           # self-verification suite
-└── tests/
-    ├── test_database.py
-    ├── test_hunter.py
-    └── test_sources.py
-```
-
-### Опционально: Telegram-каналы
-
-По умолчанию собираются только вакансии с hh.ru. Чтобы также читать публичные каналы из `TG_CHANNELS`:
+Telegram channel collection is disabled by default. Enable it only when needed:
 
 ```env
 USE_TELEGRAM_CHANNELS=true
-TELEGRAM_API_ID=123456
-TELEGRAM_API_HASH=your_hash
-TELEGRAM_PHONE=+79990000000
+TELEGRAM_API_ID=...
+TELEGRAM_API_HASH=...
+TELEGRAM_SESSION_PATH=.sessions/telegram
 ```
 
-Ключи получаются на [my.telegram.org](https://my.telegram.org). При первом запуске потребуется ввести код входа; после этого создаётся файл `.tg_session`.
+The harvest process uses an existing authorized Telethon session and never starts an interactive login prompt. Persist the session file securely and do not commit or share it.
 
-### Docker (только Ollama)
+## Commands
 
 ```bash
-docker compose up -d
+python main.py --check
+python main.py --verify
+python main.py --once
+python main.py --once --sources hh
+python main.py --once --sources all
+python main.py --demo
+```
+
+- `--check` performs connectivity checks without creating or modifying the database.
+- `--verify` runs the application self-verification suite.
+- `--once` runs one harvest cycle.
+- `--sources` selects registered source adapters.
+- `--demo` sends synthetic demonstration cards using a temporary database. It does not add demo records to the production database.
+
+Telegram commands: `/start`, `/help`, `/status`, `/rejected`, `/stats`, `/approve <id>`, and `/skip <id>`.
+
+## Local Ollama
+
+Set `USE_OPENROUTER=false` and configure the local model names. For a host-native installation:
+
+```bash
+ollama pull qwen3.5:9b
 python main.py
 ```
 
-### Лицензия
+For Docker Compose, start the optional profile:
 
-MIT © danarieel
+```bash
+docker compose --profile local-ollama up -d --build
+docker compose exec ollama ollama pull qwen3.5:9b
+```
+
+The bot container reaches Ollama through the internal Compose service name. The Ollama host port is bound to loopback only.
+
+## Docker
+
+```bash
+cp .env.example .env
+# Edit .env and set the required credentials.
+docker compose up -d --build
+docker compose logs -f bot
+```
+
+The application runs as a non-root user. SQLite data and Telethon sessions are stored in the `job_hunter_data` named volume; Ollama models use `ollama_data`. Do not remove these volumes during routine updates. Back up the database and session separately before migrations or host maintenance.
+
+## Privacy and Security
+
+- `.env`, keys, session files, SQLite databases, WAL/SHM files, and backups are excluded from Git and Docker build contexts.
+- Secret redaction covers common credential formats, authorization headers, URL credentials, and private-key blocks.
+- PII redaction covers email addresses, phone-like values, and common labeled identity/address fields. It is not complete anonymization and cannot reliably identify every name or personal detail in arbitrary prose.
+- Vacancy content and generated results are stored in SQLite. Protect the database, backups, logs, and host filesystem as personal data.
+- Resume content is sent to the configured LLM provider after supported redaction. Review provider data-handling terms before enabling cloud inference.
+- Never paste production dumps, credentials, or authenticated sessions into issues or pull requests.
+
+## Tests and Quality Checks
+
+Install development dependencies and run the complete local verification target:
+
+```bash
+make install-dev
+make check
+```
+
+Individual CI-equivalent commands:
+
+```bash
+python -m compileall -q src tests
+ruff check .
+python -m pytest -q
+python scripts/check_repository_hygiene.py
+pip-audit -r requirements-dev.txt
+if [ ! -f .env ]; then cp .env.example .env; fi
+docker compose config --quiet
+docker build --tag job-hunter:local .
+```
+
+CI runs lint, compilation, tests, repository-artifact checks, dependency auditing, Compose validation, and an application-image build on Python 3.10 and 3.12. A separate Gitleaks job scans repository history. The local commands above mirror those checks; Docker must be installed for the final two commands.
+
+## Project Layout
+
+```text
+job-hunter/
+├── main.py
+├── configs/
+│   ├── __init__.py
+│   └── config.py
+├── src/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── bot.py
+│   └── modules/
+│       ├── database.py
+│       ├── hunter.py
+│       ├── security.py
+│       ├── verify.py
+│       ├── prompts/
+│       └── sources/
+│           ├── __init__.py
+│           ├── hh.py
+│           └── telegram.py
+├── scripts/
+│   ├── check_repository_hygiene.py
+│   └── verify.sh
+├── tests/
+│   ├── test_bot.py
+│   ├── test_database.py
+│   ├── test_hunter.py
+│   ├── test_main.py
+│   ├── test_repository_hygiene.py
+│   ├── test_security.py
+│   └── test_sources.py
+├── Dockerfile
+├── Dockerfile-ollama
+├── docker-compose.yml
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
+└── .env.example
+```
+
+## License
+
+MIT

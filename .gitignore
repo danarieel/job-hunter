@@ -14,34 +14,81 @@ parts/
 var/
 *.egg-info/
 .installed.cfg
-*.egg
+*.egg/
 
 # Virtual environments
 .venv/
 venv/
 env/
 
-# Environment
-.env
+# Environment files (keep the sanitized template)
+.env*
+!.env.example
 
-# SQLite DB
-job_hunter.sqlite
-job_hournal.sqlite-wal
-job_hournal.sqlite-shm
+# Credentials and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
 
-# Telethon session
-.tg_session
+# SQLite databases, journals, WAL/SHM files, and backups
+*.sqlite
+*.sqlite-*
+*.sqlite*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.db*
+*.dump
+*.dump.gz
+*.sql.gz
+*.backup
+*.bak
 
-# IDE
+# Telethon and other local client sessions
+.sessions/
+.tg_session*
+*.session
+*.session-journal
+*.session-*
+sessions/
+
+# Logs and local runtime artifacts
+*.log
+*.pid
+.coverage
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+
+# IDE and OS
 .vscode/
 .idea/
 *.swp
 *.swo
 .DS_Store
-
-# OS
 Thumbs.db
-# Caches
-.pytest_cache/
-.ruff_cache/
-job_hunter.verify_ca.sqlite
+
+# Local secrets and service credentials
+.envrc
+.secrets
+*.secret
+*.token
+credentials.json
+service-account*.json
+.aws/
+.ssh/
+
+# Local exports and data dumps
+data/
+dumps/
+backups/
+exports/
+*.sql.gz
+*.old

@@ -7,8 +7,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+for import_path in (SRC, ROOT):
+    if str(import_path) not in sys.path:
+        sys.path.insert(0, str(import_path))
 
 from dotenv import load_dotenv
 
@@ -90,14 +92,19 @@ def test_vacancy_dataclass():
 
 
 @pytest.mark.asyncio
-async def test_rate_limiter_allows_burst_then_waits():
-    rl = RateLimiter(rate=10.0, burst=1)
-    start = asyncio.get_event_loop().time()
-    await rl.acquire()
-    await asyncio.sleep(0.05)
-    await rl.acquire()
-    elapsed = asyncio.get_event_loop().time() - start
-    assert elapsed >= 0
+async def test_rate_limiter_serializes_concurrent_acquisitions():
+    rl = RateLimiter(rate=30.0, burst=1)
+    start = asyncio.get_running_loop().time()
+    await asyncio.gather(*(rl.acquire() for _ in range(4)))
+    elapsed = asyncio.get_running_loop().time() - start
+    assert elapsed >= 0.08
+
+
+def test_rate_limiter_rejects_invalid_configuration():
+    with pytest.raises(ValueError):
+        RateLimiter(rate=0)
+    with pytest.raises(ValueError):
+        RateLimiter(rate=1, burst=0)
 
 
 @pytest.mark.asyncio
@@ -152,3 +159,247 @@ async def test_telegram_source_without_credentials_returns_empty() -> None:
     src = get_source("telegram")
     vacancies = await src.fetch_vacancies(query="some_channel", page=0, per_page=10)
     assert vacancies == []
+
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_limits_half_open_probes():
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0.01, half_open_max_calls=1)
+    await cb.record_failure()
+    assert await cb.can_execute() is False
+
+    await asyncio.sleep(0.02)
+    assert await cb.can_execute() is True
+    assert await cb.can_execute() is False
+
+    await cb.record_success()
+    assert cb.state == "closed"
+    assert await cb.can_execute() is True
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_reopens_after_failed_probe():
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0.01, half_open_max_calls=1)
+    await cb.record_failure()
+    await asyncio.sleep(0.02)
+
+    assert await cb.can_execute() is True
+    await cb.record_failure()
+    assert cb.state == "open"
+    assert await cb.can_execute() is False
+
+
+def test_source_rejects_zero_timeout_and_retry_count():
+    with pytest.raises(ValueError):
+        _MockSource(timeout=0)
+    with pytest.raises(ValueError):
+        _MockSource(max_retries=0)
+    with pytest.raises(ValueError):
+        _MockSource(rate_limit=0)
+
+
+
+def test_hh_parser_tolerates_malformed_optional_fields() -> None:
+    source = get_source("hh")
+    vacancy = source._parse_item({
+        "id": 123,
+        "name": "SRE",
+        "employer": "unexpected-string",
+        "salary": "unexpected-string",
+        "snippet": None,
+        "area": [],
+        "experience": "unexpected-string",
+        "work_format": ["REMOTE"],
+        "created_at": "not-a-date",
+    })
+
+    assert vacancy is not None
+    assert vacancy.id == "hh:123"
+    assert vacancy.title == "SRE"
+    assert vacancy.employer == ""
+    assert vacancy.salary_min is None
+    assert vacancy.remote is True
+    assert vacancy.posted_at is None
+    assert source._parse_item({"name": "missing id"}) is None
+
+
+@pytest.mark.asyncio
+async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
+    from configs import config
+    from modules.sources import get_source
+
+    monkeypatch.setattr(config, "HH_ACCESS_TOKEN", "synthetic-token")
+    monkeypatch.setattr(config, "HH_TOKEN_EXPIRES_AT", 0)
+    monkeypatch.setattr(config, "HH_CLIENT_ID", "")
+    monkeypatch.setattr(config, "HH_CLIENT_SECRET", "")
+    source = get_source("hh")
+
+    assert await source.auth_headers() == {"Authorization": "Bearer synthetic-token"}
+
+
+
+@pytest.mark.asyncio
+async def test_telegram_source_never_starts_interactive_login(monkeypatch, tmp_path) -> None:
+    import os
+
+    import modules.sources.telegram as telegram_module
+
+    class FakeTelegramClient:
+        def __init__(self, session, api_id, api_hash):
+            self.session = session
+            self.connected = False
+            self.disconnected = False
+
+        async def connect(self):
+            self.connected = True
+
+        async def is_user_authorized(self):
+            return False
+
+        async def disconnect(self):
+            self.disconnected = True
+
+        async def start(self, **kwargs):
+            raise AssertionError("Interactive login must not be started")
+
+    monkeypatch.setattr(telegram_module, "TELETHON_AVAILABLE", True)
+    monkeypatch.setattr(telegram_module, "TelegramClient", FakeTelegramClient)
+    source = telegram_module.TelegramSource(
+        channels=["synthetic_channel"],
+        api_id=123,
+        api_hash="synthetic-hash",
+        session=str(tmp_path / "session"),
+    )
+
+    vacancies = await source.fetch_vacancies("synthetic_channel")
+
+    assert vacancies == []
+    session_file = tmp_path / "session.session"
+    assert session_file.exists()
+    if os.name == "posix":
+        assert session_file.stat().st_mode & 0o077 == 0
+
+
+
+@pytest.mark.asyncio
+async def test_cancelled_half_open_source_request_releases_probe_slot() -> None:
+    class BlockingSource(BaseSource):
+        SOURCE_KEY = "blocking"
+
+        async def fetch_vacancies(self, query, page=0, per_page=50, **extra_params):
+            await asyncio.Event().wait()
+            return []
+
+    source = BlockingSource(rate_limit=100)
+    source.circuit.failure_threshold = 1
+    source.circuit.recovery_timeout = 0.01
+    await source.circuit.record_failure()
+    await asyncio.sleep(0.02)
+
+    async with source:
+        task = asyncio.create_task(source.search("synthetic"))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert await source.circuit.can_execute() is True
+    assert await source.circuit.can_execute() is False
+
+
+
+@pytest.mark.asyncio
+async def test_late_failure_extends_open_circuit_recovery_window() -> None:
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0.05)
+    await cb.record_failure()
+    await asyncio.sleep(0.03)
+    await cb.record_failure()
+
+    assert cb.state == "open"
+    assert await cb.can_execute() is False
+    await asyncio.sleep(0.06)
+    assert await cb.can_execute() is True
+
+
+
+@pytest.mark.asyncio
+async def test_hh_source_refreshes_oauth_token_after_401(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from modules.sources.hh import HHSource
+
+    class FakeResponse:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self.payload = payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError("HTTP error")
+
+        def json(self):
+            return self.payload
+
+    class FakeHTTPClient:
+        def __init__(self):
+            self.responses = [
+                FakeResponse(401, {}),
+                FakeResponse(200, {"items": []}),
+            ]
+            self.headers = []
+
+        async def get(self, url, params, headers):
+            self.headers.append(headers)
+            return self.responses.pop(0)
+
+    source = HHSource()
+    fake_client = FakeHTTPClient()
+    source._client = fake_client
+    monkeypatch.setattr("configs.config.HH_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr("configs.config.HH_CLIENT_SECRET", "synthetic-secret")
+    monkeypatch.setattr(
+        source,
+        "auth_headers",
+        AsyncMock(side_effect=[
+            {"Authorization": "Bearer stale-token"},
+            {"Authorization": "Bearer fresh-token"},
+        ]),
+    )
+
+    vacancies = await source.fetch_vacancies("DevOps")
+
+    assert vacancies == []
+    assert fake_client.headers == [
+        {"Authorization": "Bearer stale-token"},
+        {"Authorization": "Bearer fresh-token"},
+    ]
+    assert source.auth_headers.await_count == 2
+
+
+
+def test_source_components_reject_non_finite_limits() -> None:
+    with pytest.raises(ValueError):
+        RateLimiter(rate=float("nan"))
+    with pytest.raises(ValueError):
+        RateLimiter(rate=1, burst=float("inf"))
+    with pytest.raises(ValueError):
+        CircuitBreaker(recovery_timeout=float("inf"))
+    with pytest.raises(ValueError):
+        _MockSource(timeout=float("nan"))
+
+
+@pytest.mark.asyncio
+async def test_source_search_rejects_invalid_pagination_and_adapter_result() -> None:
+    class InvalidResultSource(BaseSource):
+        SOURCE_KEY = "invalid-result"
+
+        async def fetch_vacancies(self, query, page=0, per_page=50, **extra_params):
+            return None
+
+    source = InvalidResultSource(rate_limit=100)
+    with pytest.raises(ValueError):
+        await source.search("synthetic", page=-1)
+
+    async with source:
+        with pytest.raises(TypeError, match="non-list result"):
+            await source.search("synthetic")

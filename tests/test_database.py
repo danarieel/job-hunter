@@ -78,3 +78,234 @@ def test_stats(db):
     stats = db.stats()
     assert stats.get("new") == 1
     assert stats.get("approved") == 1
+
+
+
+def test_rejected_vacancy_cannot_be_reinserted_as_active(db):
+    vacancy = {
+        "id": "rejected-unique",
+        "source": "hh",
+        "title": "DevOps",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/1",
+    }
+
+    assert db.add_rejected(vacancy, reason="stage1") is True
+    assert db.is_seen("rejected-unique") is True
+    assert db.add_vacancy(vacancy) is False
+    assert db.get_unnotified() == []
+
+
+def test_active_vacancy_cannot_be_added_to_rejected_table(db):
+    vacancy = {
+        "id": "active-unique",
+        "source": "hh",
+        "title": "SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/2",
+    }
+
+    assert db.add_vacancy(vacancy) is True
+    assert db.add_rejected(vacancy, reason="stage1") is False
+    assert db.get_rejected() == []
+
+
+def test_concurrent_duplicate_inserts_are_atomic(db):
+    from concurrent.futures import ThreadPoolExecutor
+
+    vacancy = {
+        "id": "concurrent-duplicate",
+        "source": "hh",
+        "title": "Platform Engineer",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/3",
+    }
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: db.add_vacancy(vacancy), range(16)))
+
+    assert results.count(True) == 1
+    assert results.count(False) == 15
+    assert len(db.get_unnotified()) == 1
+
+
+
+def test_database_expands_home_path_and_creates_private_file(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    db = Database("~/private/job_hunter.sqlite")
+    db.init()
+
+    database_path = Path(db.path)
+    assert database_path == tmp_path / "private" / "job_hunter.sqlite"
+    assert database_path.exists()
+    if os.name == "posix":
+        assert database_path.stat().st_mode & 0o077 == 0
+
+
+def test_database_rejects_empty_or_control_character_ids(db):
+    import pytest
+
+    with pytest.raises(ValueError):
+        db.add_vacancy({"id": ""})
+    with pytest.raises(ValueError):
+        db.add_rejected({"id": "bad\nid"}, reason="stage1")
+
+
+def test_set_status_reports_missing_vacancies(db):
+    vacancy = {
+        "id": "status-check",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/status",
+    }
+
+    assert db.set_status("missing-id", "sent") is False
+    assert db.add_vacancy(vacancy) is True
+    assert db.set_status("status-check", "sent") is True
+
+
+def test_feedback_is_redacted_before_persistence(db):
+    db.add_feedback(
+        "feedback-redaction",
+        "Contact: person@example.test; phone +1 (202) 555-0142",
+    )
+
+    feedback = db.get_recent_feedback()
+
+    assert len(feedback) == 1
+    assert "person@example.test" not in feedback[0]
+    assert "+1 (202) 555-0142" not in feedback[0]
+
+
+def test_database_limits_are_validated(db):
+    import pytest
+
+    with pytest.raises(ValueError):
+        db.get_rejected(limit=0)
+    with pytest.raises(ValueError):
+        db.get_recent_feedback(limit=-1)
+
+
+
+def test_reject_vacancy_redacts_personal_data_from_reason(db):
+    vacancy = {
+        "id": "redacted-rejection-reason",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://hh.ru/vacancy/123",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    assert db.reject_vacancy(
+        vacancy["id"],
+        reason="manual: contact person@example.test or +1 202 555 0142",
+    ) is True
+
+    rejected = db.get_rejected()
+    assert len(rejected) == 1
+    assert "person@example.test" not in rejected[0]["reason"]
+    assert "+1 202 555 0142" not in rejected[0]["reason"]
+    assert "[REDACTED]" in rejected[0]["reason"]
+
+
+
+def test_add_rejected_redacts_personal_data_from_reason(db):
+    vacancy = {
+        "id": "redacted-rejected-reason",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://hh.ru/vacancy/456",
+    }
+
+    assert db.add_rejected(
+        vacancy,
+        reason="contact person@example.test, phone +1 202 555 0142",
+    ) is True
+
+    rejected = db.get_rejected()
+    assert len(rejected) == 1
+    assert "person@example.test" not in rejected[0]["reason"]
+    assert "+1 202 555 0142" not in rejected[0]["reason"]
+
+
+
+def test_in_memory_database_persists_across_connections():
+    db = Database(":memory:")
+    try:
+        db.init()
+        vacancy = {
+            "id": "memory-vacancy",
+            "source": "hh",
+            "title": "Synthetic role",
+            "employer": "Synthetic Corp",
+            "url": "https://example.test/jobs/memory",
+        }
+        assert db.add_vacancy(vacancy) is True
+        assert db.is_seen("memory-vacancy") is True
+        assert len(db.get_unnotified()) == 1
+    finally:
+        db.close()
+
+
+
+def test_rejection_reasons_are_redacted_before_persistence(db):
+    rejected = {
+        "id": "reason-redaction",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/reason",
+    }
+
+    assert db.add_rejected(rejected, "Contact: person@example.test") is True
+    assert "person@example.test" not in db.get_rejected()[0]["reason"]
+
+
+def test_active_rejection_reason_is_redacted(db):
+    vacancy = {
+        "id": "active-reason-redaction",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/active-reason",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    assert db.reject_vacancy("active-reason-redaction", "phone +1 (202) 555-0142") is True
+    assert "+1 (202) 555-0142" not in db.get_rejected()[0]["reason"]
+
+
+def test_pending_queries_are_bounded(db):
+    for index in range(3):
+        assert db.add_vacancy({
+            "id": f"bounded-{index}",
+            "source": "hh",
+            "title": "Synthetic role",
+            "employer": "Synthetic Corp",
+            "url": f"https://example.test/jobs/{index}",
+        }) is True
+
+    assert len(db.get_unnotified(limit=2)) == 2
+    assert len(db.get_pending(limit=1)) == 1
+
+
+def test_shared_in_memory_database_persists_between_connections():
+    db = Database(":memory:")
+    db.init()
+    vacancy = {
+        "id": "memory-shared",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/memory",
+    }
+
+    assert db.add_vacancy(vacancy) is True
+    assert db.is_seen("memory-shared") is True
+    db.close()

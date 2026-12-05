@@ -2,23 +2,26 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import sys
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import httpx
 
 if __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aiogram import Bot, Dispatcher, F, types
+from aiogram import BaseMiddleware, Bot, Dispatcher, F, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-import config
+from configs import config
 from modules import hunter
 from modules.database import Database
+from modules.security import mask_text
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +35,7 @@ pending_reject_comment: dict[int, str] = {}
 
 # current source mode for filtering (global default; can be overridden per user)
 current_source_mode: str = "all"
+_send_lock = asyncio.Lock()
 SOURCE_MODES = {"all": "Все", "hh": "HH", "telegram": "Telegram", "synthetic": "Синтетика"}
 
 def _filter_by_source(rows: list, source: str) -> list[dict]:
@@ -42,10 +46,74 @@ def _filter_by_source(rows: list, source: str) -> list[dict]:
     return [r for r in converted if (r.get("source") or "") == source]
 
 
-def _esc(s: str) -> str:
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def _esc(value: object) -> str:
+    """Escape untrusted values for Telegram HTML parse mode."""
+    return html.escape(str(value if value is not None else ""), quote=True)
 
 
+def _safe_url(value: object, source: str) -> str:
+    """Accept only HTTPS vacancy URLs on known source domains."""
+    if not isinstance(value, str) or not value or any(ord(char) < 32 for char in value):
+        return ""
+    allowed_hosts = {
+        "hh": {"hh.ru", "www.hh.ru"},
+        "telegram": {"t.me", "www.t.me"},
+        "habr": {"career.habr.com", "habr.com", "www.habr.com"},
+    }
+    try:
+        parsed = urlsplit(value.strip())
+        host = (parsed.hostname or "").casefold()
+        if (
+            parsed.scheme.casefold() != "https"
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or host not in allowed_hosts.get(source, set())
+            or parsed.port not in (None, 443)
+            or any(char.isspace() for char in value)
+        ):
+            return ""
+    except ValueError:
+        return ""
+    return value.strip()
+
+
+def _is_allowed_chat(chat_id: int, chat_type: object) -> bool:
+    """Allow only the configured positive private-chat ID."""
+    try:
+        owner_chat_id = int(config.TELEGRAM_CHAT_ID)
+    except (TypeError, ValueError):
+        return False
+    normalized_type = getattr(chat_type, "value", chat_type)
+    return owner_chat_id > 0 and normalized_type == "private" and chat_id == owner_chat_id
+
+
+class OwnerMiddleware(BaseMiddleware):
+    """Reject all Telegram updates except those from the configured owner chat."""
+
+    async def __call__(self, handler, event, data):
+        chat = getattr(event, "chat", None)
+        if chat is None and isinstance(event, types.CallbackQuery) and event.message:
+            chat = event.message.chat
+        if chat is None or not _is_allowed_chat(chat.id, chat.type):
+            if isinstance(event, types.CallbackQuery):
+                await event.answer("Доступ запрещён.", show_alert=True)
+            elif isinstance(event, types.Message):
+                await event.answer("Доступ запрещён.")
+            return None
+        return await handler(event, data)
+
+
+
+def _score_value(value: object) -> int | None:
+    """Return a validated vacancy score in the supported 0-10 range."""
+    if isinstance(value, bool):
+        return None
+    try:
+        score = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return score if 0 <= score <= 10 else None
 def _short(s: str, n: int = 160) -> str:
     s = (s or "").replace("\n", " ").strip()
     return s if len(s) <= n else s[:n] + "…"
@@ -138,58 +206,55 @@ def _vacancy_keyboard(vid: str) -> InlineKeyboardMarkup:
 
 
 def _format_card(v: dict) -> str:
-    """Modern, readable card text for a vacancy."""
-    source = v.get("source", "")
-    url = v.get("url") or ""
+    """Build an escaped Telegram HTML card with a validated source URL."""
+    source = str(v.get("source") or "")
+    raw_url = v.get("url") or ""
     if source == "hh":
-        url = f"https://hh.ru/vacancy/{v.get('id', '')}"
+        url = _safe_url(raw_url, source)
+        if not url:
+            vacancy_id = str(v.get("id") or "")
+            if vacancy_id.startswith("hh:"):
+                vacancy_id = vacancy_id[3:]
+            if vacancy_id.isdecimal():
+                url = f"https://hh.ru/vacancy/{vacancy_id}"
         link_label = "Открыть на hh.ru"
         src_badge = "🔵 HH"
     elif source == "telegram":
+        url = _safe_url(raw_url, source)
         link_label = "Открыть в Telegram"
-        if not url:
-            url = "#"
         src_badge = "🟢 Telegram"
-    elif source == "synthetic":
-        link_label = "Демо-вакансия"
-        url = "#"
-        src_badge = "🟡 Демо"
+    elif source == "habr":
+        url = _safe_url(raw_url, source)
+        link_label = "Открыть на Habr Career"
+        src_badge = "🟣 Habr"
     else:
+        url = ""
         link_label = "Ссылка"
-        if not url:
-            url = "#"
         src_badge = ""
 
-    def _esc2(s: str) -> str:
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    score = _score_value(v.get("score"))
+    if score is None:
+        score = "—"
 
-    title = _esc2(v.get("title", ""))
-    employer = _esc2(v.get("employer", ""))
-    score = v.get("score", 0)
-    verdict = _esc2(v.get("verdict", "—"))
-    cover_letter = _esc2(v.get("cover_letter", "—"))
-    link_label = _esc2(link_label)
-
-    if score >= 9:
+    if isinstance(score, int) and score >= 9:
         score_emoji = "🟢"
-    elif score >= 7:
+    elif isinstance(score, int) and score >= 7:
         score_emoji = "🟡"
-    elif score >= 5:
+    elif isinstance(score, int) and score >= 5:
         score_emoji = "🟠"
     else:
         score_emoji = "🔴"
 
     lines = [
-        f"<b>{title}</b> {src_badge}",
-        f"🏢 {employer}",
+        f"<b>{_esc(v.get('title', ''))}</b> {src_badge}",
+        f"🏢 {_esc(v.get('employer', ''))}",
         f"{score_emoji} <b>Оценка:</b> {score}/10",
-        f"💬 <b>Вердикт:</b> {verdict}",
+        f"💬 <b>Вердикт:</b> {_esc(v.get('verdict') or '—')}",
         "",
-        f"<a href='{url}'>{link_label}</a>",
-        "",
-        "📝 <b>Сопроводительное письмо:</b>",
-        cover_letter,
     ]
+    if url:
+        lines.append(f'<a href="{_esc(url)}">{_esc(link_label)}</a>')
+    lines.extend(["", "📝 <b>Сопроводительное письмо:</b>", _esc(v.get("cover_letter") or "—")])
     return "\n".join(lines)
 
 
@@ -203,11 +268,16 @@ async def _generate_cover_letter(vacancy: dict) -> str:
     if not vacancy:
         return ""
     try:
+        resume_text = (
+            await hunter._fetch_resume_text(config.RESUME_URL)
+            if config.RESUME_URL
+            else config.RESUME_TEXT
+        )
         async with httpx.AsyncClient() as client:
-            result = await hunter._stage2(client, vacancy, resume=hunter.config.RESUME_TEXT)
+            result = await hunter._stage2(client, vacancy, resume=resume_text)
         return (result or {}).get("cover_letter") or ""
     except Exception as e:
-        log.warning("Cover letter generation failed: %s", e)
+        log.warning("Cover letter generation failed: %s", mask_text(str(e)))
         return ""
 
 
@@ -216,12 +286,6 @@ def register_handlers(dispatcher: Dispatcher) -> None:
 
     @dispatcher.message(Command("start"))
     async def cmd_start(m: types.Message):
-        # remember this chat so the bot can deliver cards here later
-        if db:
-            try:
-                db.set_setting("chat_id", str(m.chat.id))
-            except Exception:
-                pass
         await m.answer(
             "Привет! Я Job Hunter — бот, который присылает актуальные вакансии с письмами.\n"
             "Используй /help для списка команд.",
@@ -234,13 +298,13 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         await m.answer(
             "<b>Job Hunter — команды</b>\n\n"
             "Основное:\n"
-            "/start — приветствие и сохранение чата\n"
+            "/start — приветствие\n"
             "/help — это сообщение\n"
             "/status — текущие вакансии (с учётом фильтра)\n"
             "/stats — статистика базы\n"
             "/rejected — последние отклонённые вакансии с причинами\n"
-            "/approve <id> — пометить вакансию как одобренную\n"
-            "/skip <id> — пропустить вакансию\n\n"
+            "/approve &lt;id&gt; — пометить вакансию как одобренную\n"
+            "/skip &lt;id&gt; — пропустить вакансию\n\n"
             "Меню (кнопки снизу):\n"
             "• 📋 Статус — список вакансий\n"
             "• 🔎 HH — только вакансии с hh.ru\n"
@@ -273,20 +337,20 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             vid = _esc(str(r["id"]))
             title = _esc(r["title"])
             employer = _esc(r["employer"])
-            score = r["score"]
+            score = _score_value(r["score"])
             verdict = _esc(r["verdict"] or "—")
             cl = _esc(_short(r["cover_letter"] or "", 160))
-            url = _esc(r["url"] or "")
+            url = _esc(_safe_url(r["url"], r.get("source", "")))
             src = r.get("source", "")
-            src_badge = f" [{src}]" if src else ""
+            src_badge = f" [{_esc(src)}]" if src else ""
             text += (
-                f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score})"
+                f"\n\n• <b>{title}</b>{src_badge} — {employer} (score={score if score is not None else '—'})"
                 f"\n  ID: {vid}"
                 f"\n  Вердикт: {verdict}"
                 f"\n  Письмо: {cl}"
             )
             if url:
-                text += f"\n  <a href='{url}'>Ссылка</a>"
+                text += f'\n  <a href="{url}">Ссылка</a>'
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.message(Command("stats"))
@@ -311,8 +375,10 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         if not db:
             await m.answer("База данных не инициализирована.")
             return
-        db.set_status(parts[1], "approved")
-        await m.answer(f"Вакансия {parts[1]} → <b>approved</b>", parse_mode="HTML")
+        if not db.set_status(parts[1], "approved"):
+            await m.answer("Вакансия не найдена.")
+            return
+        await m.answer(f"Вакансия {_esc(parts[1])} → <b>approved</b>", parse_mode="HTML")
         # Generate personalised cover letter on approval (deep eval on demand)
         vac = db.get_vacancy_by_id(parts[1]) if hasattr(db, "get_vacancy_by_id") else None
         if vac is not None:
@@ -320,7 +386,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             if letter:
                 db.set_cover_letter(parts[1], letter)
                 await m.answer(
-                    f"📝 <b>Сопроводительное письмо</b> (ID {parts[1]}):\n\n{letter}",
+                    f"📝 <b>Сопроводительное письмо</b> (ID {_esc(parts[1])}):\n\n{_esc(letter)}",
                     parse_mode="HTML",
                 )
 
@@ -333,8 +399,10 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         if not db:
             await m.answer("База данных не инициализирована.")
             return
-        db.set_status(parts[1], "skipped")
-        await m.answer(f"Вакансия {parts[1]} → <b>skipped</b>", parse_mode="HTML")
+        if not db.set_status(parts[1], "skipped"):
+            await m.answer("Вакансия не найдена.")
+            return
+        await m.answer(f"Вакансия {_esc(parts[1])} → <b>skipped</b>", parse_mode="HTML")
 
     @dispatcher.message(Command("menu"))
     async def cmd_menu(m: types.Message):
@@ -368,13 +436,15 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
         text = f"🔍 <b>Найдено по запросу «{_esc(q)}»:</b>"
         for r in found[:10]:
-            url = _esc(r.get("url") or "")
+            url = _esc(_safe_url(r.get("url"), r.get("source", "")))
+            score = _score_value(r["score"])
+            score_text = str(score) if score is not None else "—"
             text += (
-                f"\n\n• <b>{_esc(r['title'])}</b> [{r.get('source', '')}] — {_esc(r['employer'])}\n"
-                f"  score={r['score']} · ID: <code>{_esc(str(r['id']))}</code>"
+                f"\n\n• <b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — {_esc(r['employer'])}\n"
+                f"  score={score_text} · ID: <code>{_esc(str(r['id']))}</code>"
             )
             if url:
-                text += f"\n  <a href='{url}'>Ссылка</a>"
+                text += f'\n  <a href="{url}">Ссылка</a>'
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.message(Command("rejected"))
@@ -388,9 +458,13 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
         text = "Последние 20 отклонённых вакансий:\n"
         for r in rows:
-            score = r["score"] if r["score"] is not None else "—"
+            score = _score_value(r["score"])
             reason = r["reason"] or "?"
-            text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={reason}\n"
+            score_text = str(score) if score is not None else "—"
+            text += (
+                f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])}"
+                f" | score={score_text} | reason={_esc(reason)}\n"
+            )
         await m.answer(text, parse_mode="HTML")
 
     @dispatcher.callback_query(F.data.startswith("menu:"))
@@ -437,21 +511,24 @@ def register_handlers(dispatcher: Dispatcher) -> None:
 
         if action == "top":
             rows = _filter_by_source(db.get_pending(), current_source_mode)
-            rows = sorted(rows, key=lambda r: (r["score"] or 0), reverse=True)[:7]
+            rows = sorted(rows, key=lambda r: (_score_value(r["score"]) or 0), reverse=True)[:7]
             if not rows:
                 await q.message.edit_text("🎯 Вакансий пока нет.", reply_markup=_back_to_main())
                 await q.answer()
                 return
             text = "🎯 <b>Топ вакансий по score</b>"
             for r in rows:
-                url = _esc(r["url"] or "")
+                url = _esc(_safe_url(r["url"], r.get("source", "")))
+                score = _score_value(r["score"])
+                score_text = str(score) if score is not None else "—"
+                vacancy_id = _esc(str(r["id"]))
                 line = (
-                    f"\n\n<b>{_esc(r['title'])}</b> [{r.get('source', '')}] — "
+                    f"\n\n<b>{_esc(r['title'])}</b> [{_esc(r.get('source', ''))}] — "
                     f"{_esc(r['employer'])}\n"
-                    f"  Оценка: {r['score']}/10 · ID: <code>{_esc(str(r['id']))}</code>"
+                    f"  Оценка: {score_text}/10 · ID: <code>{vacancy_id}</code>"
                 )
                 if url:
-                    line += f"\n  <a href='{url}'>Ссылка</a>"
+                    line += f'\n  <a href="{url}">Ссылка</a>'
                 text += line
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_back_to_main())
             await q.answer()
@@ -489,19 +566,19 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     vid = _esc(str(r["id"]))
                     title = _esc(r["title"])
                     employer = _esc(r["employer"])
-                    score = r["score"]
+                    score = _score_value(r["score"])
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
-                    url = _esc(r["url"] or "")
+                    url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else '—'})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
                     )
                     if url:
-                        text += f"\n  <a href='{url}'>Ссылка</a>"
+                        text += f'\n  <a href="{url}">Ссылка</a>'
                 await q.message.edit_text(
                     text, parse_mode="HTML", reply_markup=_main_menu()
                 )
@@ -523,19 +600,19 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                     vid = _esc(str(r["id"]))
                     title = _esc(r["title"])
                     employer = _esc(r["employer"])
-                    score = r["score"]
+                    score = _score_value(r["score"])
                     verdict = _esc(r["verdict"] or "—")
                     cl = _esc(_short(r["cover_letter"] or "", 160))
-                    url = _esc(r["url"] or "")
+                    url = _esc(_safe_url(r["url"], r.get("source", "")))
                     src = r.get("source", "")
                     text += (
-                        f"\n\n• <b>{title}</b> [{src}] — {employer} (score={score})"
+                        f"\n\n• <b>{title}</b> [{_esc(src)}] — {employer} (score={score if score is not None else '—'})"
                         f"\n  ID: {vid}"
                         f"\n  Вердикт: {verdict}"
                         f"\n  Письмо: {cl}"
                     )
                     if url:
-                        text += f"\n  <a href='{url}'>Ссылка</a>"
+                        text += f'\n  <a href="{url}">Ссылка</a>'
                 await q.message.edit_text(
                     text, parse_mode="HTML", reply_markup=_main_menu()
                 )
@@ -561,8 +638,12 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             else:
                 text = "Последние 20 отклонённых:\n"
                 for r in rows:
-                    score = r["score"] if r["score"] is not None else "—"
-                    text += f"- ID {r['id']} | {r['title']} | {r['employer']} | score={score} | reason={r['reason']}\n"
+                    score = _score_value(r["score"])
+                    score_text = str(score) if score is not None else "—"
+                    text += (
+                        f"- ID {_esc(r['id'])} | {_esc(r['title'])} | {_esc(r['employer'])}"
+                        f" | score={score_text} | reason={_esc(r['reason'])}\n"
+                    )
                 await q.message.edit_text(text, reply_markup=_main_menu())
             await q.answer()
             return
@@ -592,12 +673,14 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:resume":
-            resume = config.RESUME_TEXT or "(не задано)"
-            url = config.RESUME_URL or "(не задано)"
+            url_status = "задан" if config.RESUME_URL else "не задан"
+            resume_status = "задано" if config.RESUME_TEXT else "не задано"
+            resume_length = len(config.RESUME_TEXT)
             text = (
                 "👤 <b>Резюме</b>\n\n"
-                f"🔗 URL: <code>{_esc(url)}</code>\n\n"
-                f"📄 Текст (фрагмент):\n<code>{_esc(resume[:800])}</code>\n\n"
+                f"🔗 URL: {url_status}\n"
+                f"📄 Текст: {resume_status} ({resume_length} символов)\n\n"
+                "Содержимое резюме не выводится в Telegram.\n\n"
                 "✏️ Изменяется через <code>RESUME_URL</code> / "
                 "<code>RESUME_TEXT</code> в <code>.env</code>."
             )
@@ -627,7 +710,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             text = (
                 "📡 <b>Источники</b>\n\n"
                 f"Telegram-каналы: <code>{_esc(channels)}</code>\n"
-                f"hh.ru: {'✅ включён' if config.HH_API else '❌ отключён'}\n"
+                "hh.ru: ✅ включён\n"
                 f"TG-каналы: {'✅ включены' if config.USE_TELEGRAM_CHANNELS else '❌ выключены'}\n\n"
                 "✏️ Изменяется через <code>TG_CHANNELS</code> и "
                 "<code>USE_TELEGRAM_CHANNELS</code> в <code>.env</code>."
@@ -637,10 +720,16 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:interval":
+            try:
+                interval_seconds = int(config.HARVEST_INTERVAL)
+                if interval_seconds <= 0:
+                    interval_seconds = 900
+            except (TypeError, ValueError):
+                interval_seconds = 900
             text = (
                 "⏱ <b>Интервал сбора</b>\n\n"
-                f"Текущий: <b>{config.HARVEST_INTERVAL}</b> сек "
-                f"(~{config.HARVEST_INTERVAL // 60} мин)\n\n"
+                f"Текущий: <b>{interval_seconds}</b> сек "
+                f"(~{interval_seconds // 60} мин)\n\n"
                 "✏️ Изменяется через <code>HARVEST_INTERVAL</code> в <code>.env</code>."
             )
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_settings_menu())
@@ -648,12 +737,12 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             return
 
         if action == "settings:notify":
-            target = db.get_setting("chat_id") or config.TELEGRAM_CHAT_ID or "(не задан)"
+            target_status = "задан" if config.TELEGRAM_CHAT_ID else "не задан"
             text = (
                 "🔔 <b>Уведомления</b>\n\n"
-                f"Чат для карточек: <code>{_esc(str(target))}</code>\n"
-                "Карточки приходят автоматически после каждого сбора.\n\n"
-                "✏️ Chat ID сохраняется при команде /start."
+                f"Приватный чат для карточек: {target_status}\n"
+                "Числовой chat ID не отображается в Telegram.\n\n"
+                "✏️ Chat ID задаётся через TELEGRAM_CHAT_ID в .env."
             )
             await q.message.edit_text(text, parse_mode="HTML", reply_markup=_settings_menu())
             await q.answer()
@@ -674,7 +763,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await q.message.edit_text(
                 "🚀 <b>Быстрый старт</b>\n\n"
                 "1. Запустите: <code>python main.py</code>\n"
-                "2. /start — бот запомнит ваш chat_id.\n"
+                "2. Укажите положительный приватный TELEGRAM_CHAT_ID в .env.\n"
                 "3. Бот сразу соберёт вакансии и пришлёт карточки.\n"
                 "4. В карточке: ✅ Одобрить · ⏭️ Скип · 🚫 Отклонить\n"
                 "5. 🚫 Отклонить → напишите причину одним сообщением.\n"
@@ -742,11 +831,11 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 "Полезные:\n"
                 "<code>TELEGRAM_PROXY</code> — socks5/http прокси\n"
                 "<code>OPENROUTER_API_KEY</code> — ключ OpenRouter\n"
-                "<code>HH_ACCESS_TOKEN</code> — токен hh.ru (иначе демо)\n"
+                "<code>HH_ACCESS_TOKEN</code> — необязательный OAuth-токен hh.ru\n"
                 "<code>HARVEST_INTERVAL</code> — интервал сбора (сек)\n"
                 "<code>SCORE_THRESHOLD</code> — порог оценки\n\n"
-                "🔒 <code>.env</code> в <code>.gitignore</code>, "
-                "никогда не попадает в git или LLM.",
+                "🔒 Файл <code>.env</code> исключён из Git. "
+                "Не вставляйте секреты в резюме или пользовательские сообщения.",
                 parse_mode="HTML",
                 reply_markup=_help_menu(),
             )
@@ -757,12 +846,13 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await q.message.edit_text(
                 "🐛 <b>Решение проблем</b>\n\n"
                 "• <b>TelegramConflictError</b> — запущено несколько копий. "
-                "<code>pkill -9 -f main.py</code>, затем одна копия.\n\n"
+                "Остановите лишний процесс через Ctrl+C или выполните "
+                "<code>docker compose restart bot</code>. Оставьте один экземпляр.\n\n"
                 "• <b>Карточки не приходят</b> — проверьте <code>TELEGRAM_CHAT_ID</code>, "
                 "нажмите /start.\n\n"
                 "• <b>Таймауты</b> — задайте <code>TELEGRAM_PROXY</code>.\n\n"
                 "• <b>OpenRouter 401/429</b> — проверьте <code>OPENROUTER_API_KEY</code> и лимиты.\n\n"
-                "• <b>Нет вакансий с hh</b> — нужен <code>HH_ACCESS_TOKEN</code>.\n\n"
+                "• <b>Нет вакансий с hh</b> — проверьте доступность API, сеть и OAuth-настройки.\n\n"
                 "• Диагностика: <code>python main.py --check</code>.",
                 parse_mode="HTML",
                 reply_markup=_help_menu(),
@@ -781,7 +871,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         db.set_status(vid, "approved")
         try:
             await q.message.edit_text(
-                f"✅ Вакансия <b>одобрена</b> (ID {vid}).", parse_mode="HTML"
+                f"✅ Вакансия <b>одобрена</b> (ID {_esc(vid)}).", parse_mode="HTML"
             )
         except Exception:
             pass
@@ -799,11 +889,11 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             db.set_cover_letter(vid, letter)
             try:
                 await q.message.answer(
-                    f"📝 <b>Сопроводительное письмо</b> (ID {vid}):\n\n{letter}",
+                    f"📝 <b>Сопроводительное письмо</b> (ID {_esc(vid)}):\n\n{_esc(letter)}",
                     parse_mode="HTML",
                 )
             except Exception as e:
-                log.warning("Failed to deliver cover letter %s: %s", vid, e)
+                log.warning("Failed to deliver cover letter %s: %s", _esc(vid), mask_text(str(e)))
 
     @dispatcher.callback_query(F.data.startswith("skip:"))
     async def on_skip(q: types.CallbackQuery):
@@ -814,7 +904,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
         db.set_status(vid, "skipped")
         try:
             await q.message.edit_text(
-                f"⏭️ Вакансия <b>пропущена</b> (ID {vid}).", parse_mode="HTML"
+                f"⏭️ Вакансия <b>пропущена</b> (ID {_esc(vid)}).", parse_mode="HTML"
             )
         except Exception:
             pass
@@ -888,29 +978,33 @@ async def _ai_chat(m: types.Message) -> None:
         rows = _filter_by_source(rows, current_source_mode)
         rows = rows[:10]
         answer = await hunter.chat_answer(client, question, [dict(r) for r in rows])
-    await m.answer(f"💬 {answer}", parse_mode="HTML")
+    await m.answer(f"💬 {_esc(answer)}", parse_mode="HTML")
 
 
 async def send_pending_cards() -> int:
-    """Send all 'new' vacancies to the saved chat_id (fallback to config.TELEGRAM_CHAT_ID)."""
-    if not db or not bot_instance:
+    """Send pending vacancies to the configured private owner chat."""
+    if not db or not bot_instance or not config.TELEGRAM_CHAT_ID:
         return 0
-    target = db.get_setting("chat_id") or config.TELEGRAM_CHAT_ID
-    rows = db.get_unnotified()
-    sent = 0
-    for r in rows:
-        try:
-            await bot_instance.send_message(
-                chat_id=target,
-                text=_format_card(dict(r)),
-                parse_mode="HTML",
-                reply_markup=_vacancy_keyboard(r["id"]),
-            )
-            db.set_status(str(r["id"]), "sent")
-            sent += 1
-        except Exception as e:
-            log.warning("Failed to send card %s: %s", r["id"], e)
-    return sent
+    async with _send_lock:
+        rows = db.get_unnotified()
+        sent = 0
+        for row in rows:
+            try:
+                await bot_instance.send_message(
+                    chat_id=config.TELEGRAM_CHAT_ID,
+                    text=_format_card(dict(row)),
+                    parse_mode="HTML",
+                    reply_markup=_vacancy_keyboard(str(row["id"])),
+                )
+                db.set_status(str(row["id"]), "sent")
+                sent += 1
+            except Exception as exc:
+                log.warning(
+                    "Failed to send card %s: %s",
+                    _esc(row["id"]),
+                    mask_text(str(exc)),
+                )
+        return sent
 
 
 async def _manual_harvest(chat_id: int) -> None:
@@ -921,11 +1015,11 @@ async def _manual_harvest(chat_id: int) -> None:
         added = await hunter.harvest(db)
         sent = await send_pending_cards()
     except Exception as e:
-        log.exception("Manual harvest failed: %s", e)
+        log.error("Manual harvest failed: %s", mask_text(str(e)))
         try:
             await bot_instance.send_message(
                 chat_id=chat_id,
-                text=f"❌ Ошибка сбора: {e}",
+                text=f"❌ Ошибка сбора: {_esc(mask_text(str(e)))}",
                 parse_mode="HTML",
             )
             return
@@ -951,5 +1045,7 @@ def setup(bot: Bot, dispatcher: Dispatcher, database: Database) -> None:
     bot_instance = bot
     global_dp = dispatcher
     db = database
+    dispatcher.message.outer_middleware(OwnerMiddleware())
+    dispatcher.callback_query.outer_middleware(OwnerMiddleware())
     register_handlers(dispatcher)
     log.info("Bot dispatcher configured.")

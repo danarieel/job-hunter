@@ -1,11 +1,15 @@
 """SQLite storage for deduplication and vacancy statuses."""
 from __future__ import annotations
 
+import os
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Union
+
+from modules.security import mask_text
 
 PathLike = Union[str, Path]
 
@@ -60,46 +64,123 @@ def _now() -> str:
 
 
 class Database:
-    def __init__(self, path: PathLike = "/home/qbd/projects/job-hunter/job_hunter.sqlite"):
-        self.path = str(path)
+    def __init__(self, path: PathLike = "job_hunter.sqlite"):
+        self._is_memory = str(path) == ":memory:"
+        self._uri = self._is_memory
+        self.path = (
+            f"file:job_hunter_{uuid.uuid4().hex}?mode=memory&cache=shared"
+            if self._is_memory
+            else str(Path(path).expanduser())
+        )
+        self._memory_anchor = (
+            sqlite3.connect(self.path, uri=True) if self._is_memory else None
+        )
+
+    def close(self) -> None:
+        """Release the anchor connection used to keep an in-memory database alive."""
+        if self._memory_anchor is not None:
+            self._memory_anchor.close()
+            self._memory_anchor = None
+
+    @staticmethod
+    def _validate_id(vacancy_id: object) -> str:
+        """Validate a stable vacancy identifier before it reaches SQLite."""
+        value = str("" if vacancy_id is None else vacancy_id).strip()
+        if not value or len(value) > 256 or any(ord(char) < 32 for char in value):
+            raise ValueError("vacancy ID must be a non-empty printable string of at most 256 characters")
+        return value
+
+    @staticmethod
+    def _validate_limit(limit: int, maximum: int = 1000) -> int:
+        """Validate and bound caller-controlled SQL LIMIT values."""
+        if isinstance(limit, bool):
+            raise ValueError("limit must be a positive integer")
+        try:
+            value = int(limit)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("limit must be a positive integer") from exc
+        if value < 1:
+            raise ValueError("limit must be a positive integer")
+        return min(value, maximum)
 
     # ── internals ────────────────────────────────────────────────
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.path, timeout=30)
+        if not self._is_memory:
+            db_path = Path(self.path)
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                file_descriptor = os.open(
+                    self.path,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                    0o600,
+                )
+            except FileExistsError:
+                pass
+            else:
+                os.close(file_descriptor)
+        if not self._is_memory and os.name == "posix":
+            os.chmod(self.path, 0o600)
+        conn = sqlite3.connect(self.path, timeout=30, uri=self._uri)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA foreign_keys = ON")
         try:
             yield conn
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
     # ── public API ────────────────────────────────────────────────
     def init(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
 
     def is_seen(self, vacancy_id: str) -> bool:
+        """Return whether an ID exists in either active or rejected vacancies."""
+        vacancy_id = self._validate_id(vacancy_id)
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM vacancies WHERE id = ?", (vacancy_id,)
+                """
+                SELECT 1 FROM vacancies WHERE id = ?
+                UNION ALL
+                SELECT 1 FROM rejected_vacancies WHERE id = ?
+                LIMIT 1
+                """,
+                (vacancy_id, vacancy_id),
             ).fetchone()
         return row is not None
 
     def add_vacancy(self, data: dict, status: str = "new") -> bool:
-        """Insert a new vacancy. Returns False if id already exists (dedup)."""
-        if self.is_seen(str(data["id"])):
-            return False
+        """Atomically insert a vacancy unless its ID is already known."""
+        if status not in VALID_STATUSES:
+            raise ValueError(f"Invalid status: {status}")
+        vacancy_id = self._validate_id(data.get("id"))
         now = _now()
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                """
+                SELECT 1 FROM vacancies WHERE id = ?
+                UNION ALL
+                SELECT 1 FROM rejected_vacancies WHERE id = ?
+                LIMIT 1
+                """,
+                (vacancy_id, vacancy_id),
+            ).fetchone()
+            if exists:
+                return False
             conn.execute(
                 """INSERT INTO vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, status, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(data["id"]),
+                    vacancy_id,
                     data.get("source", "hh"),
                     data.get("title", ""),
                     data.get("employer", ""),
@@ -116,18 +197,30 @@ class Database:
         return True
 
     def add_rejected(self, data: dict, reason: str) -> bool:
-        """Log a rejected vacancy. Returns False if id already exists."""
-        if self.is_seen(str(data["id"])) or self._is_rejected_seen(str(data["id"])):
-            return False
+        """Atomically add a rejected vacancy unless its ID is already known."""
+        vacancy_id = self._validate_id(data.get("id"))
+        safe_reason = mask_text(str(reason or "").strip())[:2000] or "unspecified"
         now = _now()
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                """
+                SELECT 1 FROM vacancies WHERE id = ?
+                UNION ALL
+                SELECT 1 FROM rejected_vacancies WHERE id = ?
+                LIMIT 1
+                """,
+                (vacancy_id, vacancy_id),
+            ).fetchone()
+            if exists:
+                return False
             conn.execute(
                 """INSERT INTO rejected_vacancies
                    (id, source, title, employer, url, description,
                     score, verdict, cover_letter, reason, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    str(data["id"]),
+                    vacancy_id,
                     data.get("source", "hh"),
                     data.get("title", ""),
                     data.get("employer", ""),
@@ -136,39 +229,43 @@ class Database:
                     data.get("score"),
                     data.get("verdict"),
                     data.get("cover_letter") or "",
-                    reason,
+                    safe_reason,
                     now,
                 ),
             )
         return True
 
-    def _is_rejected_seen(self, vacancy_id: str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM rejected_vacancies WHERE id = ?", (vacancy_id,)
-            ).fetchone()
-        return row is not None
-
     def get_rejected(self, limit: int = 50) -> list[sqlite3.Row]:
         """List recently rejected vacancies for review."""
+        limit = self._validate_limit(limit)
         with self._connect() as conn:
             return conn.execute(
                 "SELECT * FROM rejected_vacancies ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
 
-    def get_pending(self) -> list[sqlite3.Row]:
-        """List pending (new or sent) vacancies for status display / approval."""
+    def get_pending(self, limit: int = 100) -> list[sqlite3.Row]:
+        """List a bounded set of new or sent vacancies for status display."""
+        limit = self._validate_limit(limit, maximum=500)
         with self._connect() as conn:
             return conn.execute(
-                "SELECT * FROM vacancies WHERE status IN ('new','sent') ORDER BY score DESC"
+                """SELECT * FROM vacancies
+                   WHERE status IN ('new', 'sent')
+                   ORDER BY score DESC
+                   LIMIT ?""",
+                (limit,),
             ).fetchall()
 
-    def get_unnotified(self) -> list[sqlite3.Row]:
-        """List vacancies with status='new' that have not been sent yet."""
+    def get_unnotified(self, limit: int = 20) -> list[sqlite3.Row]:
+        """List a bounded batch of vacancies awaiting Telegram delivery."""
+        limit = self._validate_limit(limit, maximum=100)
         with self._connect() as conn:
             return conn.execute(
-                "SELECT * FROM vacancies WHERE status = 'new' ORDER BY score DESC"
+                """SELECT * FROM vacancies
+                   WHERE status = 'new'
+                   ORDER BY score DESC
+                   LIMIT ?""",
+                (limit,),
             ).fetchall()
 
     def get_vacancy_by_id(self, vacancy_id: str):
@@ -187,14 +284,16 @@ class Database:
             )
             return cur.rowcount > 0
 
-    def set_status(self, vacancy_id: str, status: str) -> None:
+    def set_status(self, vacancy_id: str, status: str) -> bool:
+        """Update a vacancy status and report whether the row existed."""
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
         with self._connect() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE vacancies SET status = ?, updated_at = ? WHERE id = ?",
                 (status, _now(), vacancy_id),
             )
+            return cursor.rowcount > 0
 
     def stats(self) -> dict:
         with self._connect() as conn:
@@ -220,40 +319,44 @@ class Database:
 
     # ── feedback (user rejection reasons) ─────────────────────────────────
     def add_feedback(self, vacancy_id: str, comment: str) -> None:
-        """Store user's manual rejection comment for model adaptation."""
+        """Store a redacted user rejection comment for model adaptation."""
+        vacancy_id = self._validate_id(vacancy_id)
+        safe_comment = mask_text(str(comment or "").strip())[:2000]
+        if not safe_comment:
+            return
         now = _now()
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO feedback (vacancy_id, comment, created_at) VALUES (?, ?, ?)",
-                (vacancy_id, comment, now),
+                (vacancy_id, safe_comment, now),
             )
 
     def get_recent_feedback(self, limit: int = 10) -> list[str]:
-        """Return recent user rejection comments for in-context learning."""
+        """Return redacted recent user comments for in-context learning."""
+        limit = self._validate_limit(limit, maximum=100)
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT comment FROM feedback ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [row["comment"] for row in rows]
+        return [mask_text(row["comment"]) for row in rows]
 
     def reject_vacancy(self, vacancy_id: str, reason: str) -> bool:
-        """
-        Move a vacancy from active to rejected with a custom reason.
-        Returns True if moved, False if not found / already rejected.
-        """
+        """Atomically move an active vacancy to the rejected table."""
+        vacancy_id = self._validate_id(vacancy_id)
+        safe_reason = mask_text(str(reason or "").strip())[:2000] or "unspecified"
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT * FROM vacancies WHERE id = ?", (vacancy_id,)
             ).fetchone()
-            if not row:
+            if row is None:
                 return False
-            # Check if already in rejected
-            if conn.execute(
+            exists = conn.execute(
                 "SELECT 1 FROM rejected_vacancies WHERE id = ?", (vacancy_id,)
-            ).fetchone():
+            ).fetchone()
+            if exists is not None:
                 return False
-            now = _now()
             conn.execute(
                 """INSERT INTO rejected_vacancies
                    (id, source, title, employer, url, description,
@@ -269,8 +372,8 @@ class Database:
                     row["score"],
                     row["verdict"],
                     row["cover_letter"] or "",
-                    reason,
-                    now,
+                    safe_reason,
+                    _now(),
                 ),
             )
             conn.execute("DELETE FROM vacancies WHERE id = ?", (vacancy_id,))
