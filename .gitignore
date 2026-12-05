@@ -26,8 +26,6 @@ env/
 
 # SQLite DB
 job_hunter.sqlite
-job_hournal.sqlite-wal
-job_hournal.sqlite-shm
 
 # Telethon session
 .tg_session
@@ -45,3 +43,15 @@ Thumbs.db
 .pytest_cache/
 .ruff_cache/
 job_hunter.verify_ca.sqlite
+
+# SQLite sidecars and local databases
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Telegram MTProto credentials/session data
+.tg_session*
+*.session
+*.session-journal
