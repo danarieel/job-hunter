@@ -32,6 +32,11 @@ from modules.sources import telegram as _telegram_source  # noqa: F401
 
 log = logging.getLogger(__name__)
 
+
+class LLMResponseError(RuntimeError):
+    """Raised when an LLM provider fails or returns an invalid response."""
+
+
 STOP_WORDS = [
     "продаж", "офис", "1с", "асу", "менеджер", "call-центр",
     "оператор", "кассир", "курьер", "охранник", "бухгалтер",
@@ -137,21 +142,20 @@ def _build_prompt(stage: int, payload: dict) -> str:
 
 
 async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
-    """Call either OpenRouter (cloud) or Ollama (local) based on config.
-    Returns parsed JSON dict. Falls back to {} on failure."""
-    if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
+    """Call the configured provider and require a valid JSON object response."""
+    if config.USE_OPENROUTER:
+        if not config.OPENROUTER_API_KEY:
+            raise LLMResponseError("OpenRouter API key is not configured")
         return await _openrouter(client, prompt, stage)
-    return await _ollama(client, prompt)
+    return await _ollama(client, prompt, stage)
 
 
 async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
-    """Call OpenRouter chat completions API. Returns parsed JSON dict.
-    Free Llama models via OpenRouter often do NOT support response_format, so we
-    rely on the prompt instructing JSON and strip markdown fences from the output."""
+    """Call OpenRouter and validate the provider's response envelope and JSON."""
     model = config.OPENROUTER_MODEL_STAGE1 if stage == 1 else config.OPENROUTER_MODEL_STAGE2
     for attempt in range(2):
         try:
-            resp = await client.post(
+            response = await client.post(
                 f"{config.OPENROUTER_BASE_URL}/chat/completions",
                 json={
                     "model": model,
@@ -163,43 +167,62 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
                     "stream": False,
                 },
                 headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
-                timeout=config.OPENROUTER_TIMEOUT if hasattr(config, "OPENROUTER_TIMEOUT") else 120,
+                timeout=config.OPENROUTER_TIMEOUT,
             )
-            resp.raise_for_status()
-            data = resp.json()
-            raw = data.get("choices", [{}])[0].get("message", {}).get("content", "{}")
-            raw = re.sub(r"```(?:json)?\s*", "", raw).strip()
-            return json.loads(raw)
-        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError) as e:
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise LLMResponseError("OpenRouter returned a non-object response")
+            choices = payload.get("choices")
+            if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                raise LLMResponseError("OpenRouter response has no valid choices")
+            message = choices[0].get("message")
+            if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+                raise LLMResponseError("OpenRouter response has no text content")
+            raw = re.sub(r"\u0060{3}(?:json)?\s*", "", message["content"]).strip()
+            raw = re.sub(r"\s*\u0060{3}$", "", raw).strip()
+            result = json.loads(raw)
+            if not isinstance(result, dict):
+                raise LLMResponseError("OpenRouter response content is not a JSON object")
+            return result
+        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError, TypeError) as exc:
             if attempt == 1:
-                log.warning("OpenRouter call failed: %s", security.mask_text(str(e)))
-                return {}
+                log.warning("OpenRouter request or response failed: %s", security.mask_text(str(exc)))
+                raise LLMResponseError("OpenRouter request failed or returned invalid JSON") from exc
             await asyncio.sleep(2)
+    raise LLMResponseError("OpenRouter request failed")
 
 
-async def _ollama(client: httpx.AsyncClient, prompt: str) -> dict:
-    """Single call to /api/generate with format=json. Returns parsed JSON dict."""
+async def _ollama(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
+    """Call Ollama and validate its response envelope and generated JSON."""
+    model = config.MODEL_STAGE1 if stage == 1 else config.MODEL_STAGE2
     for attempt in range(2):
         try:
-            resp = await client.post(
+            response = await client.post(
                 config.OLLAMA_URL,
                 json={
-                    "model": config.MODEL_STAGE1,
+                    "model": model,
                     "prompt": security.scrub_payload(prompt),
                     "format": "json",
                     "stream": False,
                     "options": {"temperature": 0.1},
                 },
-                timeout=config.OLLAMA_TIMEOUT if hasattr(config, "OLLAMA_TIMEOUT") else 120,
+                timeout=config.OLLAMA_TIMEOUT,
             )
-            resp.raise_for_status()
-            raw = resp.json().get("response", "{}")
-            return json.loads(raw)
-        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError) as e:
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("response"), str):
+                raise LLMResponseError("Ollama returned an invalid response envelope")
+            result = json.loads(payload["response"])
+            if not isinstance(result, dict):
+                raise LLMResponseError("Ollama response content is not a JSON object")
+            return result
+        except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError, TypeError) as exc:
             if attempt == 1:
-                log.warning("Ollama call failed: %s", security.mask_text(str(e)))
-                return {}
+                log.warning("Ollama request or response failed: %s", security.mask_text(str(exc)))
+                raise LLMResponseError("Ollama request failed or returned invalid JSON") from exc
             await asyncio.sleep(2)
+    raise LLMResponseError("Ollama request failed")
 
 
 async def fetch_hh(client: httpx.AsyncClient | None = None) -> list[dict]:
@@ -274,17 +297,27 @@ async def _fetch_resume_text(url: str) -> str:
 
 
 async def _stage1(client: httpx.AsyncClient, vacancy: dict) -> bool:
-    """Fast pre-filter: stop-words + 9B LLM relevance check."""
-    text = (vacancy["title"] + " " + vacancy["description"]).lower()
-    if any(w in text for w in STOP_WORDS):
+    """Fast pre-filter: stop words followed by a strict LLM relevance result."""
+    text = f"{vacancy.get('title', '')} {vacancy.get('description', '')}".lower()
+    if any(word in text for word in STOP_WORDS):
         return False
 
-    data = await _llm(client, _build_prompt(1, {
-        "title": vacancy["title"],
-        "employer": vacancy["employer"],
-        "description": vacancy["description"],
-    }), stage=1)
-    return bool(data.get("relevant"))
+    data = await _llm(
+        client,
+        _build_prompt(
+            1,
+            {
+                "title": vacancy.get("title", ""),
+                "employer": vacancy.get("employer", ""),
+                "description": vacancy.get("description", ""),
+            },
+        ),
+        stage=1,
+    )
+    relevant = data.get("relevant")
+    if not isinstance(relevant, bool):
+        raise LLMResponseError("Stage 1 response is missing a boolean relevant field")
+    return relevant
 
 
 def _detect_vacancy_language(vacancy: dict) -> str:
