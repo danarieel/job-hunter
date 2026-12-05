@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -171,15 +172,19 @@ async def check_config_loads(report: VerificationReport) -> CheckResult:
 
 @timed_check("database_path_writable")
 async def check_database_path_writable(report: VerificationReport) -> CheckResult:
+    """Check writability using a unique temporary file without touching user data."""
     db_path = Path(config.DB_PATH)
     try:
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        test_file = db_path.with_suffix(".write_test")
-        test_file.write_text("test")
-        test_file.unlink()
-        return CheckResult("database_path_writable", True, f"DB path writable: {db_path}")
-    except Exception as e:
-        return CheckResult("database_path_writable", False, f"DB path not writable: {e}")
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix=".job-hunter-write-test-",
+            dir=db_path.parent, delete=True,
+        ) as test_file:
+            test_file.write("test")
+            test_file.flush()
+        return CheckResult("database_path_writable", True, "Database directory is writable")
+    except OSError as exc:
+        return CheckResult("database_path_writable", False, f"Database directory is not writable: {exc}")
 
 
 # ============================================================
@@ -188,122 +193,86 @@ async def check_database_path_writable(report: VerificationReport) -> CheckResul
 
 @timed_check("database_init")
 async def check_database_init(report: VerificationReport) -> CheckResult:
-    db_path = Path(config.DB_PATH).with_suffix(".verify_test.sqlite")
-    if db_path.exists():
-        db_path.unlink()
+    """Verify schema creation in an isolated temporary directory."""
     try:
-        db = Database(str(db_path))
-        db.init()
-        # Verify fresh DB is empty
-        assert db.is_seen("nonexistent_id") is False
-        # Init again - should be idempotent
-        db.init()
-        # Verify tables exist by checking is_seed works (basic sanity)
-        db_path.unlink()
+        with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
+            db = Database(str(Path(temp_dir) / "verify.sqlite"))
+            db.init()
+            assert db.is_seen("nonexistent_id") is False
+            db.init()
         return CheckResult("database_init", True, "Database initializes successfully")
-    except Exception as e:
-        if db_path.exists():
-            db_path.unlink()
-        return CheckResult("database_init", False, f"Database init failed: {e}")
+    except Exception as exc:
+        return CheckResult("database_init", False, f"Database init failed: {exc}")
 
 
 @timed_check("database_crud")
 async def check_database_crud(report: VerificationReport) -> CheckResult:
-    db_path = Path(config.DB_PATH).with_suffix(".verify_crud.sqlite")
-    if db_path.exists():
-        db_path.unlink()
+    """Exercise CRUD operations against an isolated temporary database."""
     try:
-        db = Database(str(db_path))
-        db.init()
+        with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
+            db = Database(str(Path(temp_dir) / "crud.sqlite"))
+            db.init()
+            vacancy = {
+                "id": "verify_test_1",
+                "source": "hh",
+                "title": "Test DevOps",
+                "employer": "TestCorp",
+                "url": "https://hh.ru/vacancy/verify",
+                "description": "Linux Docker Python",
+                "score": 8,
+                "verdict": "Test verdict",
+                "cover_letter": "Test letter",
+            }
+            assert db.add_vacancy(vacancy) is True
+            assert db.add_vacancy(vacancy) is False
+            unnotified = db.get_unnotified()
+            assert len(unnotified) == 1
+            assert unnotified[0]["id"] == "verify_test_1"
+            db.set_status("verify_test_1", "sent")
+            assert len(db.get_unnotified()) == 0
+            db.set_status("verify_test_1", "approved")
 
-        vac = {
-            "id": "verify_test_1",
-            "source": "hh",
-            "title": "Test DevOps",
-            "employer": "TestCorp",
-            "url": "https://hh.ru/vacancy/verify",
-            "description": "Linux Docker Python",
-            "score": 8,
-            "verdict": "Test verdict",
-            "cover_letter": "Test letter",
-        }
-        assert db.add_vacancy(vac) is True, "First add should return True"
-        assert db.add_vacancy(vac) is False, "Duplicate add should return False"
-
-        # Get unnotified
-        unnotified = db.get_unnotified()
-        assert len(unnotified) == 1, f"Expected 1 unnotified, got {len(unnotified)}"
-        assert unnotified[0]["id"] == "verify_test_1"
-
-        # Status transitions
-        db.set_status("verify_test_1", "sent")
-        assert len(db.get_unnotified()) == 0
-        db.set_status("verify_test_1", "approved")
-
-        # Rejected with reason
-        vac2 = {**vac, "id": "verify_rej_1", "score": 2}
-        assert db.add_rejected(vac2, reason="stage1") is True
-        rejected = db.get_rejected(limit=5)
-        assert len(rejected) == 1
-        assert rejected[0]["reason"] == "stage1"
-
-        # Stats
-        stats = db.stats()
-        # stats only counts vacancies table, rejected tracked separately
-        assert stats.get("approved") == 1
-        rej = db.get_rejected(limit=10)
-        assert len(rej) == 1
-
-        db_path.unlink()
+            rejected_vacancy = {**vacancy, "id": "verify_rej_1", "score": 2}
+            assert db.add_rejected(rejected_vacancy, reason="stage1") is True
+            rejected = db.get_rejected(limit=5)
+            assert len(rejected) == 1
+            assert rejected[0]["reason"] == "stage1"
+            assert db.stats().get("approved") == 1
         return CheckResult("database_crud", True, "All CRUD operations work correctly")
-    except Exception as e:
-        if db_path.exists():
-            db_path.unlink()
-        return CheckResult("database_crud", False, f"CRUD failed: {e}")
+    except Exception as exc:
+        return CheckResult("database_crud", False, f"CRUD failed: {exc}")
 
 
 @timed_check("database_concurrent_access")
 async def check_database_concurrent_access(report: VerificationReport) -> CheckResult:
-    # Verify two separate DB files can each independently operate without interference.
-    # Each instance creates its own connection/file so they don't share state.
-    tmp1 = Path("/tmp/jh_verify_1.sqlite")
-    tmp2 = Path("/tmp/jh_verify_2.sqlite")
-    if tmp1.exists():
-        tmp1.unlink()
-    if tmp2.exists():
-        tmp2.unlink()
+    """Verify independent database instances in isolated temporary files."""
     try:
-        d1 = Database(str(tmp1))
-        d1.init()
-        d2 = Database(str(tmp2))
-        d2.init()
-        # Each DB independently inserts a vacancy — must succeed on both
-        vac1 = {"id": "conc_1", "source": "tg", "title": "T", "employer": "E", "url": "u",
-                 "description": "d", "score": 5, "verdict": "v", "cover_letter": "c"}
-        vac2 = {"id": "conc_2", "source": "hh", "title": "H", "employer": "F", "url": "u2",
-                 "description": "d2", "score": 3, "verdict": "m", "cover_letter": "l"}
-        r1 = d1.add_vacancy(vac1)
-        r2 = d2.add_vacancy(vac2)
-        assert r1 is True and r2 is True, f"add_vacancy failed: r1={r1}, r2={r2}"
-        # Each DB should see exactly its own vacancy
-        u1 = d1.get_unnotified()
-        u2 = d2.get_unnotified()
-        ids_u1 = [row["id"] for row in u1]
-        ids_u2 = [row["id"] for row in u2]
-        assert ids_u1 == ["conc_1"], f"d1 unnotified has {ids_u1} but expect ['conc_1']"
-        assert ids_u2 == ["conc_2"], f"d2 unnotified has {ids_u2} but expect ['conc_2']"
-        # Clean up temp files
-        tmp1.unlink()
-        tmp2.unlink()
-        return CheckResult("database_concurrent_access", True,
-                           "Concurrent access works (separate DB files, independent data)")
-    except Exception as e:
-        if tmp1.exists():
-            tmp1.unlink()
-        if tmp2.exists():
-            tmp2.unlink()
-        return CheckResult("database_concurrent_access", False,
-                           f"Concurrent access failed: {e}")
+        with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
+            root = Path(temp_dir)
+            db_one = Database(str(root / "one.sqlite"))
+            db_two = Database(str(root / "two.sqlite"))
+            db_one.init()
+            db_two.init()
+            vacancy_one = {
+                "id": "conc_1", "source": "telegram", "title": "T", "employer": "E",
+                "url": "https://example.test/1", "description": "d", "score": 5,
+                "verdict": "v", "cover_letter": "c",
+            }
+            vacancy_two = {
+                "id": "conc_2", "source": "hh", "title": "H", "employer": "F",
+                "url": "https://example.test/2", "description": "d2", "score": 3,
+                "verdict": "m", "cover_letter": "l",
+            }
+            assert db_one.add_vacancy(vacancy_one) is True
+            assert db_two.add_vacancy(vacancy_two) is True
+            assert [row["id"] for row in db_one.get_unnotified()] == ["conc_1"]
+            assert [row["id"] for row in db_two.get_unnotified()] == ["conc_2"]
+        return CheckResult(
+            "database_concurrent_access", True,
+            "Independent database files operate without cross-contamination",
+        )
+    except Exception as exc:
+        return CheckResult("database_concurrent_access", False, f"Database isolation failed: {exc}")
 
 
 # ============================================================
@@ -569,89 +538,71 @@ async def check_bot_card_formatting(report: VerificationReport) -> CheckResult:
 
 @timed_check("e2e_pipeline_dry_run")
 async def check_e2e_pipeline_dry_run(report: VerificationReport) -> CheckResult:
+    """Run the mocked harvest pipeline using an isolated temporary database."""
     from unittest.mock import AsyncMock, patch
-    db_path = Path(config.DB_PATH).with_suffix(".verify_e2e.sqlite")
-    if db_path.exists():
-        db_path.unlink()
+
     try:
-        db = Database(str(db_path))
-        db.init()
+        with tempfile.TemporaryDirectory(prefix="job-hunter-verify-") as temp_dir:
+            db = Database(str(Path(temp_dir) / "e2e.sqlite"))
+            db.init()
+            fake_vacancies = [
+                {
+                    "id": f"hh_{index}",
+                    "source": "hh",
+                    "title": title,
+                    "employer": "Synthetic TestCorp",
+                    "url": f"https://hh.ru/{index}",
+                    "description": description,
+                }
+                for index, (title, description) in enumerate(
+                    [
+                        ("DevOps Engineer", "Linux, Docker, CI/CD"),
+                        ("SRE", "Kubernetes, Monitoring, Python"),
+                        ("Platform Engineer", "AWS, Terraform, Go"),
+                    ],
+                    start=1,
+                )
+            ]
+            async def mock_stage1(client, vacancy):
+                return True
 
-        # Mock HH to return fake vacancies (since synthetic fallback is disabled)
-        fake_vacancies = [
-            {
-                "id": "hh_1",
-                "source": "hh",
-                "title": "DevOps Engineer",
-                "employer": "TestCorp",
-                "url": "https://hh.ru/1",
-                "description": "Linux, Docker, CI/CD",
-            },
-            {
-                "id": "hh_2",
-                "source": "hh",
-                "title": "SRE",
-                "employer": "TestCorp",
-                "url": "https://hh.ru/2",
-                "description": "Kubernetes, Monitoring, Python",
-            },
-            {
-                "id": "hh_3",
-                "source": "hh",
-                "title": "Platform Engineer",
-                "employer": "TestCorp",
-                "url": "https://hh.ru/3",
-                "description": "AWS, Terraform, Go",
-            },
-        ]
+            stage2_result = {
+                "score": 8,
+                "verdict": "Synthetic test verdict",
+                "cover_letter": "Synthetic test cover letter",
+            }
+            with (
+                patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=fake_vacancies)),
+                patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])),
+                patch("modules.hunter._stage1", new=AsyncMock(side_effect=mock_stage1)),
+                patch("modules.hunter._stage2", new=AsyncMock(return_value=stage2_result)),
+                patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="Synthetic resume")),
+            ):
+                added = await hunter.harvest(db)
 
-        # All 3 should pass stage1
-        stage1_calls = [True, True, True]
-        stage1_iter = iter(stage1_calls)
+            assert added == 3, f"Expected 3 added, got {added}"
+            unnotified = db.get_unnotified()
+            assert len(unnotified) == 3
+            for vacancy in unnotified:
+                assert vacancy["score"] == 8
+                assert vacancy["verdict"] == "Synthetic test verdict"
+                assert vacancy["cover_letter"] == ""
+                assert vacancy["status"] == "new"
 
-        async def mock_stage1(client, vac):
-            return next(stage1_iter)
+            first_id = unnotified[0]["id"]
+            db.set_status(first_id, "sent")
+            db.set_status(first_id, "approved")
+            assert len(db.get_unnotified()) == 2
+            stats = db.stats()
+            assert stats["approved"] == 1
+            assert stats["new"] == 2
 
-        stage2_return = {
-            "score": 8,
-            "verdict": "E2E test verdict",
-            "cover_letter": "E2E test cover letter"
-        }
-
-        with patch("modules.hunter.fetch_hh", new=AsyncMock(return_value=fake_vacancies)), \
-             patch("modules.hunter.fetch_telegram", new=AsyncMock(return_value=[])), \
-             patch("modules.hunter._stage1", new=AsyncMock(side_effect=mock_stage1)), \
-             patch("modules.hunter._stage2", new=AsyncMock(return_value=stage2_return)), \
-             patch("modules.hunter._fetch_resume_text", new=AsyncMock(return_value="Test resume")):
-
-            added = await hunter.harvest(db)
-
-        assert added == 3, f"Expected 3 added, got {added}"
-
-        unnotified = db.get_unnotified()
-        assert len(unnotified) == 3
-        for v in unnotified:
-            assert v["score"] == 8
-            assert v["verdict"] == "E2E test verdict"
-            # Cover letter is NOT generated during harvest anymore — it is
-            # generated on demand after the user approves the vacancy.
-            assert v["cover_letter"] == ""
-            assert v["status"] == "new"
-
-        first_id = unnotified[0]["id"]
-        db.set_status(first_id, "sent")
-        db.set_status(first_id, "approved")
-        assert len(db.get_unnotified()) == 2
-        stats = db.stats()
-        assert stats["approved"] == 1
-        assert stats["new"] == 2
-
-        db_path.unlink()
-        return CheckResult("e2e_pipeline_dry_run", True, f"E2E pipeline works: {added} added, status flow verified")
-    except Exception as e:
-        if db_path.exists():
-            db_path.unlink()
-        return CheckResult("e2e_pipeline_dry_run", False, f"E2E pipeline failed: {e}")
+        return CheckResult(
+            "e2e_pipeline_dry_run", True,
+            f"E2E pipeline works: {added} added, status flow verified",
+        )
+    except Exception as exc:
+        return CheckResult("e2e_pipeline_dry_run", False, f"E2E pipeline failed: {exc}")
 
 
 # ============================================================
