@@ -1,11 +1,14 @@
 """SQLite storage for deduplication and vacancy statuses."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Union
+
+from modules.security import mask_text
 
 PathLike = Union[str, Path]
 
@@ -61,13 +64,45 @@ def _now() -> str:
 
 class Database:
     def __init__(self, path: PathLike = "job_hunter.sqlite"):
-        self.path = str(path)
+        self.path = ":memory:" if str(path) == ":memory:" else str(Path(path).expanduser())
+
+    @staticmethod
+    def _validate_id(vacancy_id: object) -> str:
+        """Validate a stable vacancy identifier before it reaches SQLite."""
+        value = str(vacancy_id or "").strip()
+        if not value or len(value) > 256 or any(ord(char) < 32 for char in value):
+            raise ValueError("vacancy ID must be a non-empty printable string of at most 256 characters")
+        return value
+
+    @staticmethod
+    def _validate_limit(limit: int, maximum: int = 1000) -> int:
+        """Validate and bound caller-controlled SQL LIMIT values."""
+        if isinstance(limit, bool):
+            raise ValueError("limit must be a positive integer")
+        try:
+            value = int(limit)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("limit must be a positive integer") from exc
+        if value < 1:
+            raise ValueError("limit must be a positive integer")
+        return min(value, maximum)
 
     # ── internals ────────────────────────────────────────────────
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         if self.path != ":memory:":
-            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+            db_path = Path(self.path)
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                file_descriptor = os.open(
+                    self.path,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                    0o600,
+                )
+            except FileExistsError:
+                pass
+            else:
+                os.close(file_descriptor)
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 30000")
@@ -105,7 +140,7 @@ class Database:
         """Atomically insert a vacancy unless its ID is already known."""
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
-        vacancy_id = str(data["id"])
+        vacancy_id = self._validate_id(data.get("id"))
         now = _now()
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -182,6 +217,7 @@ class Database:
 
     def get_rejected(self, limit: int = 50) -> list[sqlite3.Row]:
         """List recently rejected vacancies for review."""
+        limit = self._validate_limit(limit)
         with self._connect() as conn:
             return conn.execute(
                 "SELECT * FROM rejected_vacancies ORDER BY created_at DESC LIMIT ?",
@@ -218,14 +254,16 @@ class Database:
             )
             return cur.rowcount > 0
 
-    def set_status(self, vacancy_id: str, status: str) -> None:
+    def set_status(self, vacancy_id: str, status: str) -> bool:
+        """Update a vacancy status and report whether the row existed."""
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
         with self._connect() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE vacancies SET status = ?, updated_at = ? WHERE id = ?",
                 (status, _now(), vacancy_id),
             )
+            return cursor.rowcount > 0
 
     def stats(self) -> dict:
         with self._connect() as conn:
@@ -251,22 +289,27 @@ class Database:
 
     # ── feedback (user rejection reasons) ─────────────────────────────────
     def add_feedback(self, vacancy_id: str, comment: str) -> None:
-        """Store user's manual rejection comment for model adaptation."""
+        """Store a redacted user rejection comment for model adaptation."""
+        vacancy_id = self._validate_id(vacancy_id)
+        safe_comment = mask_text(str(comment or "").strip())[:2000]
+        if not safe_comment:
+            return
         now = _now()
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO feedback (vacancy_id, comment, created_at) VALUES (?, ?, ?)",
-                (vacancy_id, comment, now),
+                (vacancy_id, safe_comment, now),
             )
 
     def get_recent_feedback(self, limit: int = 10) -> list[str]:
-        """Return recent user rejection comments for in-context learning."""
+        """Return redacted recent user comments for in-context learning."""
+        limit = self._validate_limit(limit, maximum=100)
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT comment FROM feedback ORDER BY created_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        return [row["comment"] for row in rows]
+        return [mask_text(row["comment"]) for row in rows]
 
     def reject_vacancy(self, vacancy_id: str, reason: str) -> bool:
         """Atomically move an active vacancy to the rejected table."""
