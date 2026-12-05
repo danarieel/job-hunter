@@ -309,3 +309,121 @@ def test_shared_in_memory_database_persists_between_connections():
     assert db.add_vacancy(vacancy) is True
     assert db.is_seen("memory-shared") is True
     db.close()
+
+
+def test_schema_migrations_preserve_existing_vacancies(db):
+    import sqlite3
+
+    vacancy = {
+        "id": "migration-preserved",
+        "source": "hh",
+        "title": "Synthetic SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/migration",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    db.init()
+    assert db.is_seen("migration-preserved") is True
+    with sqlite3.connect(db.path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(vacancies)").fetchall()
+        }
+    assert "delivery_claimed_at" in columns
+
+
+def test_sqlite_backup_is_consistent_and_restorable(db, tmp_path):
+    vacancy = {
+        "id": "backup-integrity",
+        "source": "hh",
+        "title": "Synthetic Platform Engineer",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/backup",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    backup_path = db.backup_to(tmp_path / "backups" / "job-hunter.sqlite")
+    restored = Database(backup_path)
+    try:
+        restored.init()
+        assert restored.is_seen("backup-integrity") is True
+        assert restored.get_vacancy_by_id("backup-integrity")["title"] == "Synthetic Platform Engineer"
+    finally:
+        restored.close()
+
+
+def test_sqlite_backup_refuses_to_overwrite_existing_file(db, tmp_path):
+    backup_path = tmp_path / "existing.sqlite"
+    backup_path.write_text("keep-existing-content", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        db.backup_to(backup_path)
+
+    assert backup_path.read_text(encoding="utf-8") == "keep-existing-content"
+
+
+def test_notification_claim_prevents_duplicate_claims(db):
+    vacancy = {
+        "id": "notification-claim",
+        "source": "hh",
+        "title": "Synthetic SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/notification",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    first_claim = db.claim_unnotified()
+    second_claim = db.claim_unnotified()
+
+    assert [row["id"] for row in first_claim] == ["notification-claim"]
+    assert second_claim == []
+    assert db.release_delivery_claim("notification-claim") is True
+    assert [row["id"] for row in db.claim_unnotified()] == ["notification-claim"]
+
+
+def test_notification_claim_can_be_recovered_after_lease_expiry(db):
+    from datetime import datetime, timedelta, timezone
+
+    vacancy = {
+        "id": "expired-notification-claim",
+        "source": "hh",
+        "title": "Synthetic SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/expired-claim",
+    }
+    assert db.add_vacancy(vacancy) is True
+    assert db.claim_unnotified(lease_seconds=300)
+
+    expired = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    with db._connect() as connection:
+        connection.execute(
+            "UPDATE vacancies SET delivery_claimed_at = ? WHERE id = ?",
+            (expired, "expired-notification-claim"),
+        )
+
+    assert [row["id"] for row in db.claim_unnotified()] == ["expired-notification-claim"]
+
+
+def test_notification_claims_are_atomic_across_database_instances(db, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    second_db = Database(db.path)
+    vacancy = {
+        "id": "cross-process-notification-claim",
+        "source": "hh",
+        "title": "Synthetic SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/cross-process-claim",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        claims = list(executor.map(
+            lambda database: database.claim_unnotified(),
+            (db, second_db),
+        ))
+
+    assert sum(len(claim) for claim in claims) == 1
+    second_db.close()
