@@ -157,6 +157,10 @@ async def test_telegram_source_without_credentials_returns_empty() -> None:
     src = get_source("telegram")
     vacancies = await src.fetch_vacancies(query="some_channel", page=0, per_page=10)
     assert vacancies == []
+    session_file = tmp_path / "session.session"
+    assert session_file.exists()
+    if os.name == "posix":
+        assert session_file.stat().st_mode & 0o077 == 0
 
 
 
@@ -238,6 +242,8 @@ async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_telegram_source_never_starts_interactive_login(monkeypatch, tmp_path) -> None:
+    import os
+
     import modules.sources.telegram as telegram_module
 
     class FakeTelegramClient:
