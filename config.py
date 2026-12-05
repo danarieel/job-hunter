@@ -90,7 +90,7 @@ TG_CHANNELS = [
 USE_TELEGRAM_CHANNELS = os.getenv("USE_TELEGRAM_CHANNELS", "false").lower() in ("1", "true", "yes")
 TELEGRAM_API_ID = _int_env("TELEGRAM_API_ID", 0, minimum=0)
 TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH", "")
-TELEGRAM_SESSION_PATH = os.getenv("TELEGRAM_SESSION_PATH", str(PROJECT_ROOT / ".tg_session"))
+TELEGRAM_SESSION_PATH = os.getenv("TELEGRAM_SESSION_PATH", str(PROJECT_ROOT / ".sessions" / "telegram"))
 
 # Prompt files
 STAGE1_PROMPT_PATH = PROJECT_ROOT / "modules" / "prompts" / "stage1_9b.md"
