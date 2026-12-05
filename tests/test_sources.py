@@ -90,14 +90,19 @@ def test_vacancy_dataclass():
 
 
 @pytest.mark.asyncio
-async def test_rate_limiter_allows_burst_then_waits():
-    rl = RateLimiter(rate=10.0, burst=1)
-    start = asyncio.get_event_loop().time()
-    await rl.acquire()
-    await asyncio.sleep(0.05)
-    await rl.acquire()
-    elapsed = asyncio.get_event_loop().time() - start
-    assert elapsed >= 0
+async def test_rate_limiter_serializes_concurrent_acquisitions():
+    rl = RateLimiter(rate=30.0, burst=1)
+    start = asyncio.get_running_loop().time()
+    await asyncio.gather(*(rl.acquire() for _ in range(4)))
+    elapsed = asyncio.get_running_loop().time() - start
+    assert elapsed >= 0.08
+
+
+def test_rate_limiter_rejects_invalid_configuration():
+    with pytest.raises(ValueError):
+        RateLimiter(rate=0)
+    with pytest.raises(ValueError):
+        RateLimiter(rate=1, burst=0)
 
 
 @pytest.mark.asyncio
@@ -152,3 +157,40 @@ async def test_telegram_source_without_credentials_returns_empty() -> None:
     src = get_source("telegram")
     vacancies = await src.fetch_vacancies(query="some_channel", page=0, per_page=10)
     assert vacancies == []
+
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_limits_half_open_probes():
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0.01, half_open_max_calls=1)
+    await cb.record_failure()
+    assert await cb.can_execute() is False
+
+    await asyncio.sleep(0.02)
+    assert await cb.can_execute() is True
+    assert await cb.can_execute() is False
+
+    await cb.record_success()
+    assert cb.state == "closed"
+    assert await cb.can_execute() is True
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_reopens_after_failed_probe():
+    cb = CircuitBreaker(failure_threshold=1, recovery_timeout=0.01, half_open_max_calls=1)
+    await cb.record_failure()
+    await asyncio.sleep(0.02)
+
+    assert await cb.can_execute() is True
+    await cb.record_failure()
+    assert cb.state == "open"
+    assert await cb.can_execute() is False
+
+
+def test_source_rejects_zero_timeout_and_retry_count():
+    with pytest.raises(ValueError):
+        _MockSource(timeout=0)
+    with pytest.raises(ValueError):
+        _MockSource(max_retries=0)
+    with pytest.raises(ValueError):
+        _MockSource(rate_limit=0)
