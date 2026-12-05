@@ -146,6 +146,12 @@ async def _run_checks() -> None:
 async def main() -> None:
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
+    try:
+        owner_chat_id = int(config.TELEGRAM_CHAT_ID)
+    except (TypeError, ValueError):
+        raise SystemExit("TELEGRAM_CHAT_ID must be a positive private-chat ID") from None
+    if owner_chat_id <= 0:
+        raise SystemExit("TELEGRAM_CHAT_ID must be a positive private-chat ID")
 
     db = Database(config.DB_PATH)
     db.init()
