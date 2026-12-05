@@ -251,3 +251,61 @@ def test_in_memory_database_persists_across_connections():
         assert len(db.get_unnotified()) == 1
     finally:
         db.close()
+
+
+
+def test_rejection_reasons_are_redacted_before_persistence(db):
+    rejected = {
+        "id": "reason-redaction",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/reason",
+    }
+
+    assert db.add_rejected(rejected, "Contact: person@example.test") is True
+    assert "person@example.test" not in db.get_rejected()[0]["reason"]
+
+
+def test_active_rejection_reason_is_redacted(db):
+    vacancy = {
+        "id": "active-reason-redaction",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/active-reason",
+    }
+    assert db.add_vacancy(vacancy) is True
+
+    assert db.reject_vacancy("active-reason-redaction", "phone +1 (202) 555-0142") is True
+    assert "+1 (202) 555-0142" not in db.get_rejected()[0]["reason"]
+
+
+def test_pending_queries_are_bounded(db):
+    for index in range(3):
+        assert db.add_vacancy({
+            "id": f"bounded-{index}",
+            "source": "hh",
+            "title": "Synthetic role",
+            "employer": "Synthetic Corp",
+            "url": f"https://example.test/jobs/{index}",
+        }) is True
+
+    assert len(db.get_unnotified(limit=2)) == 2
+    assert len(db.get_pending(limit=1)) == 1
+
+
+def test_shared_in_memory_database_persists_between_connections():
+    db = Database(":memory:")
+    db.init()
+    vacancy = {
+        "id": "memory-shared",
+        "source": "hh",
+        "title": "Synthetic role",
+        "employer": "Synthetic Corp",
+        "url": "https://example.test/jobs/memory",
+    }
+
+    assert db.add_vacancy(vacancy) is True
+    assert db.is_seen("memory-shared") is True
+    db.close()
