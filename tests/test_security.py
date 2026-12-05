@@ -124,3 +124,17 @@ def test_scrub_payload_masks_bytes_and_non_json_objects() -> None:
     assert "person@example.test" not in scrubbed["bytes"]
     assert "synthetic-credential" not in scrubbed["object"]
     assert scrubbed["object"].startswith("[REDACTED]")
+
+
+
+def test_mask_text_redacts_local_phone_and_labeled_ip_without_masking_salary() -> None:
+    text = (
+        "phone 202-555-0142; IP address: 203.0.113.10; "
+        "Salary range: 100 000 - 200 000 RUB"
+    )
+
+    masked = mask_text(text)
+
+    assert "202-555-0142" not in masked
+    assert "203.0.113.10" not in masked
+    assert "100 000 - 200 000 RUB" in masked
