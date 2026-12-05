@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -64,7 +65,22 @@ def _now() -> str:
 
 class Database:
     def __init__(self, path: PathLike = "job_hunter.sqlite"):
-        self.path = ":memory:" if str(path) == ":memory:" else str(Path(path).expanduser())
+        self._is_memory = str(path) == ":memory:"
+        self._uri = self._is_memory
+        self.path = (
+            f"file:job_hunter_{uuid.uuid4().hex}?mode=memory&cache=shared"
+            if self._is_memory
+            else str(Path(path).expanduser())
+        )
+        self._memory_anchor = (
+            sqlite3.connect(self.path, uri=True) if self._is_memory else None
+        )
+
+    def close(self) -> None:
+        """Release the anchor connection used to keep an in-memory database alive."""
+        if self._memory_anchor is not None:
+            self._memory_anchor.close()
+            self._memory_anchor = None
 
     @staticmethod
     def _validate_id(vacancy_id: object) -> str:
@@ -90,7 +106,7 @@ class Database:
     # ── internals ────────────────────────────────────────────────
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        if self.path != ":memory:":
+        if not self._is_memory:
             db_path = Path(self.path)
             db_path.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -103,9 +119,9 @@ class Database:
                 pass
             else:
                 os.close(file_descriptor)
-        if self.path != ":memory:" and os.name == "posix":
+        if not self._is_memory and os.name == "posix":
             os.chmod(self.path, 0o600)
-        conn = sqlite3.connect(self.path, timeout=30)
+        conn = sqlite3.connect(self.path, timeout=30, uri=self._uri)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 30000")
         conn.execute("PRAGMA foreign_keys = ON")
