@@ -8,7 +8,7 @@ import sys
 _SENSITIVE_SUFFIX = re.compile(
     r"(?i)(?:\.(?:sqlite3?|db)(?:[-.].*)?|"
     r"\.(?:dump(?:\.gz)?|backup|bak|session(?:[-.].*)?|pem|key|p12|pfx|secret|token)|"
-    r"\.sql(?:\.gz)?$"
+    r"\.sql(?:\.gz)?)$"
 )
 _SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519", "credentials.json"}
 
