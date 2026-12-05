@@ -311,6 +311,7 @@ async def harvest_all_sources(db, sources=None):
 
     total_added = 0
     processed = 0
+    seen_this_cycle: set[str] = set()
     async with httpx.AsyncClient() as client:
         resume_text = await _fetch_resume_text(config.RESUME_URL) if config.RESUME_URL else config.RESUME_TEXT
         feedback = db.get_recent_feedback(limit=5) if db is not None else None
@@ -361,8 +362,10 @@ async def harvest_all_sources(db, sources=None):
                                 if processed >= config.MAX_VACANCIES_PER_CYCLE:
                                     break
                                 processed += 1
-                                if db.is_seen(vacancy.id):
+                                vacancy_id = str(vacancy.id)
+                                if vacancy_id in seen_this_cycle or db.is_seen(vacancy_id):
                                     continue
+                                seen_this_cycle.add(vacancy_id)
                                 vacancy_data = vacancy.to_db_dict()
                                 vacancy_data["source"] = key
                                 try:
