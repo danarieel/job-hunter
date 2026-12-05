@@ -141,3 +141,18 @@ def test_backup_is_consistent_private_and_non_overwriting(tmp_path) -> None:
 
     with pytest.raises(FileExistsError):
         database.backup(backup_path)
+
+
+
+def test_database_refuses_to_downgrade_a_newer_schema(tmp_path) -> None:
+    database_path = tmp_path / "future.sqlite"
+    database = Database(database_path)
+    database.init()
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("PRAGMA user_version = 2")
+
+    with pytest.raises(RuntimeError, match="newer than this application"):
+        database.init()
+
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 2
