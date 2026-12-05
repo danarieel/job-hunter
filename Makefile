@@ -1,12 +1,21 @@
-.PHONY: install test lint check
+.PHONY: install install-dev test lint audit hygiene check
 
 install:
-	pip install -r requirements.txt
+	python -m pip install -r requirements.txt
+
+install-dev:
+	python -m pip install -r requirements-dev.txt
 
 test:
-	pytest
+	python -m pytest -q
 
 lint:
 	ruff check .
 
-check: lint test
+audit:
+	pip-audit -r requirements-dev.txt
+
+hygiene:
+	python scripts/check_repository_hygiene.py
+
+check: lint test hygiene audit
