@@ -13,6 +13,7 @@ from typing import Any
 REDACTED = "[REDACTED]"
 
 SENSITIVE_KEYS = {
+    "key",
     "api_key",
     "apikey",
     "secret",
