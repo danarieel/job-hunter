@@ -420,70 +420,105 @@ async def harvest(db, source: str = "all") -> int:
 
 
 async def harvest_all_sources(db, sources=None):
-    """
-    Harvest vacancies from all registered sources (or specific ones).
-
-    Parameters
-    ----------
-    db: Database
-        Database instance to persist vacancies
-    sources: list[str] | None
-        List of source keys to harvest, or None for all registered.
-        Available sources: hh, habr, telegram, ...
-
-    Every harvested vacancy goes through the standard two-stage LLM pipeline
-    (stage1 relevance -> stage2 deep score/verdict) before being persisted;
-    low-scoring vacancies are moved to the rejected table for audit.
-    """
+    """Harvest from configured adapters, excluding unconfigured opt-in sources."""
     from modules.sources import get_source, list_sources
 
-    selected = sources if sources else list_sources()
+    explicit_sources = sources is not None and "all" not in sources
+    selected = list(sources) if sources else list_sources()
     if "all" in selected:
         selected = list_sources()
 
+    if "habr" in selected:
+        if not explicit_sources:
+            selected.remove("habr")
+            log.info("Habr Career is explicit-only and was excluded from the default harvest")
+        elif not (config.HABR_API and config.HABR_API_TOKEN):
+            selected.remove("habr")
+            log.warning("Habr Career was requested but HABR_API/HABR_API_TOKEN are not configured")
+
+    if "telegram" in selected:
+        if not config.USE_TELEGRAM_CHANNELS:
+            selected.remove("telegram")
+            log.info("Telegram channel collection is disabled")
+        elif not (config.TELEGRAM_API_ID and config.TELEGRAM_API_HASH):
+            selected.remove("telegram")
+            log.warning("Telegram source was requested but API credentials are incomplete")
+
     total_added = 0
+    processed = 0
     async with httpx.AsyncClient() as client:
-        resume_text = await _fetch_resume_text(config.RESUME_URL)
+        resume_text = await _fetch_resume_text(config.RESUME_URL) if config.RESUME_URL else config.RESUME_TEXT
         feedback = db.get_recent_feedback(limit=5) if db is not None else None
         for key in selected:
+            if processed >= config.MAX_VACANCIES_PER_CYCLE:
+                break
             try:
                 source = get_source(key)
                 if key == "telegram":
-                    # Telegram sources operate on channel names, not search queries
-                    queries = list(getattr(source, "channels", None) or config.TG_CHANNELS or ["devops_jobs"])
+                    queries = list(source.channels)
                 else:
-                    queries = getattr(source, "HH_QUERIES", None) or config.HH_QUERIES or ["DevOps", "SRE"]
+                    queries = list(config.HH_QUERIES or ["DevOps", "SRE"])
                 async with source:
                     for query in queries:
+                        if processed >= config.MAX_VACANCIES_PER_CYCLE:
+                            break
                         try:
                             vacancies = await source.search(query=query, page=0, per_page=50)
-                        except Exception as e:
-                            log.warning("Source %s query %r failed: %s", key, query, security.mask_text(str(e)))
+                        except Exception as exc:
+                            log.warning(
+                                "Source %s query %r failed: %s",
+                                key,
+                                query,
+                                security.mask_text(str(exc)),
+                            )
                             continue
-                        for vac in vacancies:
-                            if db.is_seen(vac.id):
+                        for vacancy in vacancies:
+                            if processed >= config.MAX_VACANCIES_PER_CYCLE:
+                                break
+                            processed += 1
+                            if db.is_seen(vacancy.id):
                                 continue
-                            v = vac.to_db_dict()
-                            v["source"] = key
-                            if not await _stage1(client, v):
-                                db.add_rejected(v, reason="stage1")
+                            vacancy_data = vacancy.to_db_dict()
+                            vacancy_data["source"] = key
+                            try:
+                                if not await _stage1(client, vacancy_data):
+                                    db.add_rejected(vacancy_data, reason="stage1")
+                                    continue
+                                enriched = await _stage2(
+                                    client,
+                                    vacancy_data,
+                                    resume_text,
+                                    feedback=feedback,
+                                )
+                                score = int(enriched.get("score") or 0)
+                            except (LLMResponseError, ValueError, TypeError) as exc:
+                                log.warning(
+                                    "Deferring vacancy %s after invalid LLM response: %s",
+                                    security.mask_text(vacancy.id),
+                                    security.mask_text(str(exc)),
+                                )
                                 continue
-                            enriched = await _stage2(client, v, resume_text, feedback=feedback)
-                            score = int(enriched.get("score") or 0)
                             if score < config.SCORE_THRESHOLD:
                                 enriched["score"] = score
-                                db.add_rejected(v, reason="stage2_score")
+                                db.add_rejected(vacancy_data, reason="stage2_score")
                                 continue
-                            v.update(enriched)
-                            # Cover letter is generated only after the user approves
-                            # the vacancy, so the LLM is not spent on uninteresting ones.
-                            v["cover_letter"] = ""
-                            if db.add_vacancy(v):
+                            vacancy_data.update(enriched)
+                            vacancy_data["cover_letter"] = ""
+                            if db.add_vacancy(vacancy_data):
                                 total_added += 1
-            except Exception as e:
-                log.warning("Failed to harvest source %s: %s", key, security.mask_text(str(e)))
+            except Exception as exc:
+                log.warning(
+                    "Failed to harvest source %s: %s",
+                    key,
+                    security.mask_text(str(exc)),
+                )
 
-    log.info("harvest_all_sources: added %d new vacancies across %d sources", total_added, len(selected))
+    log.info(
+        "harvest_all_sources: processed %d vacancies and added %d across %d sources",
+        processed,
+        total_added,
+        len(selected),
+    )
     return total_added
 
 
