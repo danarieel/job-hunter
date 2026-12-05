@@ -65,7 +65,7 @@ def _safe_url(value: str) -> str:
 def _is_authorized_chat(chat_id: int | str | None) -> bool:
     """Only the configured private chat may access vacancies and bot controls."""
     try:
-        return int(chat_id) == int(config.TELEGRAM_CHAT_ID)
+        return int(chat_id) > 0 and int(chat_id) == int(config.TELEGRAM_CHAT_ID)
     except (TypeError, ValueError):
         return False
 
