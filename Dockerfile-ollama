@@ -1,0 +1,12 @@
+FROM ollama/ollama:0.40.21
+
+ENV HOME=/home/ollama \
+    OLLAMA_MODELS=/home/ollama/.ollama/models
+
+RUN mkdir -p /home/ollama/.ollama/models \
+    && chown -R 10001:10001 /home/ollama
+
+USER 10001:10001
+
+ENTRYPOINT ["/bin/ollama"]
+CMD ["serve"]
