@@ -1,14 +1,16 @@
 # Job Hunter
 
-[English](#description) | [Русский](#русский)
+[EN](#english) | [RU](#русский)
 
-## Description
+## English
+
+### Description
 
 An adapter-based job discovery and recommendation pipeline for infrastructure, platform engineering, SRE, and operations roles. Job Hunter collects vacancies, filters obvious mismatches, evaluates relevant roles with a configurable LLM provider, stores decisions in SQLite, and delivers shortlisted vacancies to one authorized private Telegram chat.
 
 The repository is private. The portfolio demonstration described in [docs/portfolio-demo.md](docs/portfolio-demo.md) uses synthetic data only and is intended to be recreated separately without publishing this repository or copying operational data.
 
-## Architecture
+### Architecture
 
 ```mermaid
 flowchart TD
@@ -33,7 +35,7 @@ flowchart TD
 
 The application is split into source adapters, orchestration and evaluation, persistence, Telegram interaction, and configuration. External services are accessed through HTTP clients and can be mocked in tests.
 
-## Pipeline
+### Pipeline
 
 1. **Collect:** source adapters fetch bounded pages using timeouts, rate limiting, retries, and a circuit breaker.
 2. **Normalize:** source-specific payloads become a common vacancy model. Missing optional fields are represented safely.
@@ -45,23 +47,23 @@ The application is split into source adapters, orchestration and evaluation, per
 8. **Deliver:** a database lease prevents multiple bot processes from claiming the same notification concurrently. Telegram actions update persistent vacancy state.
 9. **Generate on approval:** the application letter is generated only after approval, not during bulk screening.
 
-## Vacancy Sources
+### Vacancy Sources
 
-### hh.ru
+#### hh.ru
 
 hh.ru is the default source. The adapter supports bounded pagination, configurable search terms, an optional experience filter, optional OAuth credentials, and token refresh after an authentication failure. Public API access and rate limits remain subject to hh.ru availability and policy.
 
 Malformed items and missing optional fields are skipped or normalized. A failed page does not invalidate already collected vacancies or prevent other configured sources from being attempted.
 
-### Telegram channels
+#### Telegram channels
 
 Telegram channel collection is optional and disabled by default. It requires Telethon API credentials and an existing authorized session. The harvest process does not start interactive login.
 
-### Habr Career
+#### Habr Career
 
 Habr Career collection is not enabled. The published API rules impose user-action and persistence constraints that do not fit the current automated SQLite pipeline. Do not re-enable it without a compliant, non-persistent integration.
 
-## Filtering
+### Filtering
 
 Filtering combines deterministic rules with two LLM stages:
 
@@ -73,7 +75,7 @@ Filtering combines deterministic rules with two LLM stages:
 
 LLM decisions are recommendations. Review the original vacancy before applying.
 
-## LLM Providers
+### LLM Providers
 
 Exactly one provider is selected through `USE_OPENROUTER`:
 
@@ -86,7 +88,7 @@ OpenRouter is the default. A missing key or unavailable selected provider does n
 
 Provider requests use bounded retries for transient failures. Permanent HTTP errors are not retried indefinitely. When the selected provider is unavailable, remaining vacancies are deferred for the next harvest cycle.
 
-## Cost Control
+### Cost Control
 
 - Deterministic filtering avoids LLM calls for obvious mismatches.
 - Stage 1 uses a compact payload; Stage 2 runs only for Stage 1 candidates.
@@ -97,7 +99,7 @@ Provider requests use bounded retries for transient failures. Permanent HTTP err
 - Model selection and pricing remain operator-controlled. Review current provider pricing before enabling cloud inference.
 - Exact token usage and provider spend are not persisted. Context caps and stage gating bound expected usage, but there is no per-vacancy cost ledger.
 
-## Database
+### Database
 
 SQLite stores active vacancies, rejected history, settings, and feedback. WAL mode, a busy timeout, indexed status lookups, atomic write transactions, and cross-table deduplication support repeated and concurrent runs.
 
@@ -116,7 +118,7 @@ print(backup_path)
 
 Store backups outside the repository and protect them like the original database. Test restore procedures on a separate copy before relying on them.
 
-## Telegram
+### Telegram
 
 The bot accepts updates only from the configured positive private-chat ID. Message content is HTML-escaped, and vacancy links are restricted to known HTTPS source domains.
 
@@ -124,7 +126,7 @@ Notification state is persisted as `new`, `sending`, `sent`, `approved`, or `ski
 
 Available actions include Approve, Skip, and Reject with feedback. Cover letters are generated on demand after approval.
 
-## Configuration
+### Configuration
 
 Copy `.env.example` to an untracked local `.env`. Never place real credentials or resume content in the example file.
 
@@ -158,7 +160,7 @@ Copy `.env.example` to an untracked local `.env`. Never place real credentials o
 | `TG_CHANNELS` | Comma-separated public channel usernames | See `.env.example` |
 | `TELEGRAM_PROXY` | Optional Telegram Bot API proxy | Unset |
 
-## Quick Start
+### Quick Start
 
 Requirements: Python 3.10+, a Telegram bot, and either an OpenRouter key or a local Ollama instance.
 
@@ -192,7 +194,7 @@ docker compose logs -f bot
 
 The optional local Ollama profile is `docker compose --profile local-ollama up -d --build`; set `USE_OPENROUTER=false` first.
 
-## Testing
+### Testing
 
 Install development dependencies and run:
 
@@ -215,7 +217,7 @@ docker build --pull --tag job-hunter:local .
 
 GitHub Actions runs lint, compilation, tests, repository hygiene, runtime dependency auditing, Compose validation, Docker build, and Gitleaks history scanning on Python 3.10 and 3.12.
 
-## Security
+### Security
 
 - Keep the repository private. Do not change visibility or access permissions.
 - Keep `.env`, SQLite files, WAL/SHM sidecars, backups, logs, Telethon sessions, and resume material out of Git and Docker build context.
@@ -225,7 +227,7 @@ GitHub Actions runs lint, compilation, tests, repository hygiene, runtime depend
 - Docker volumes are persistent. Never remove them as part of routine updates.
 - Gitleaks and dependency auditing are retained in CI. Do not disable or weaken these checks to make a build pass.
 
-## Troubleshooting
+### Troubleshooting
 
 | Symptom | Action |
 |---|---|
@@ -238,7 +240,7 @@ GitHub Actions runs lint, compilation, tests, repository hygiene, runtime depend
 | Connectivity diagnostics report failures but exit successfully | `python main.py --check` is informational and always exits with status 0. Inspect its logs; use `python main.py --verify` for the verification suite's exit status. |
 | Telethon source is empty | Confirm explicit opt-in, API credentials, channel visibility, and an already-authorized session file. |
 
-## Limitations
+### Limitations
 
 - External API schemas, rate limits, and provider pricing can change.
 - Vacancy deletion at the source does not automatically erase local history.
@@ -250,7 +252,7 @@ GitHub Actions runs lint, compilation, tests, repository hygiene, runtime depend
 - Habr Career is intentionally disabled pending a compliant integration.
 - Real credential-backed end-to-end operation must be verified by the operator in the deployment environment.
 
-## Synthetic Vacancy Example
+### Synthetic Vacancy Example
 
 The following example is fabricated and contains no real employer, candidate, or vacancy data.
 
@@ -269,9 +271,11 @@ The following example is fabricated and contains no real employer, candidate, or
 
 A first run inserts `demo:platform-001`; subsequent runs detect the same stable ID and skip duplicate evaluation and persistence. Stage 1 checks relevance, Stage 2 scores the vacancy, and a qualified result is stored for Telegram delivery. The cover letter is generated only after an explicit approval.
 
-## License
+### License
 
 MIT. See [LICENSE](LICENSE).
+
+---
 
 ## Русский
 
@@ -279,7 +283,7 @@ Job Hunter — модульный конвейер поиска и оценки 
 
 Репозиторий приватный. Демонстрация для портфолио в [docs/portfolio-demo.md](docs/portfolio-demo.md) использует только синтетические данные и должна воспроизводиться отдельно, без публикации репозитория или копирования рабочих данных.
 
-## Архитектура и конвейер
+### Архитектура и конвейер
 
 Источники подключаются через адаптеры, данные нормализуются и дедуплицируются в SQLite. Затем детерминированный фильтр отбрасывает нерелевантные роли без затрат на LLM. Оставшиеся вакансии проходят два этапа оценки: Stage 1 определяет релевантность, Stage 2 выставляет балл и краткое обоснование. Подходящие результаты сохраняются и доставляются в Telegram с защитой от параллельного захвата уведомлений.
 
@@ -293,23 +297,23 @@ Job Hunter — модульный конвейер поиска и оценки 
 8. **Доставка:** lease в БД не позволяет нескольким процессам одновременно забрать одну карточку. Telegram-действия обновляют постоянный статус.
 9. **Сопроводительное письмо:** генерируется только после подтверждения вакансии, а не во время массового скрининга.
 
-## Источники вакансий
+### Источники вакансий
 
-### hh.ru
+#### hh.ru
 
 Основной источник. Адаптер поддерживает ограниченную пагинацию, настраиваемые поисковые запросы, необязательный фильтр опыта, OAuth credentials и обновление токена после ошибки аутентификации. Доступность публичного API и rate limits зависят от hh.ru.
 
 Некорректные элементы и отсутствующие необязательные поля пропускаются или нормализуются. Ошибка одной страницы не отменяет уже собранные вакансии и не блокирует остальные источники.
 
-### Telegram-каналы
+#### Telegram-каналы
 
 Необязательный источник, выключен по умолчанию. Требует Telethon API credentials и заранее авторизованную сессию. Сборщик не запускает интерактивный вход.
 
-### Habr Career
+#### Habr Career
 
 Сбор не включён. Опубликованные правила API содержат ограничения на действия пользователя и хранение данных, несовместимые с текущим автоматизированным SQLite-конвейером. Не включайте источник без соответствующей требованиям неперсистентной интеграции.
 
-## Фильтрация и LLM
+### Фильтрация и LLM
 
 - Детерминированный предфильтр убирает явно неподходящие категории без расхода токенов.
 - Stage 1 выполняет недорогую проверку и должен вернуть JSON-объект с boolean-полем `relevant`.
@@ -319,7 +323,7 @@ Job Hunter — модульный конвейер поиска и оценки 
 
 Решения LLM — рекомендации. Перед откликом проверяйте исходную вакансию.
 
-## LLM-провайдеры
+### LLM-провайдеры
 
 Через `USE_OPENROUTER` выбирается ровно один провайдер.
 
@@ -332,7 +336,7 @@ Job Hunter — модульный конвейер поиска и оценки 
 
 Для временных ошибок запросы повторяются ограниченное число раз. Постоянные HTTP-ошибки не повторяются бесконечно. Если провайдер недоступен, оставшиеся вакансии переносятся на следующий цикл.
 
-## Контроль расходов
+### Контроль расходов
 
 - Детерминированный фильтр не отправляет очевидно неподходящие вакансии в LLM.
 - Stage 1 использует компактный payload; Stage 2 запускается только для кандидатов.
@@ -343,7 +347,7 @@ Job Hunter — модульный конвейер поиска и оценки 
 - Выбор моделей и тарифы контролирует оператор. Перед включением cloud inference проверяйте актуальные цены.
 - Точные токены и расходы не сохраняются. Лимиты контекста ограничивают ожидаемое потребление, но отдельного учёта стоимости на вакансию нет.
 
-## База данных
+### База данных
 
 SQLite хранит активные вакансии, историю отказов, настройки и feedback. WAL, busy timeout, индексы по статусам, атомарные транзакции и дедупликация между таблицами поддерживают повторные и параллельные запуски.
 
@@ -362,7 +366,7 @@ print(backup_path)
 
 Храните backup вне репозитория и защищайте его так же, как исходную БД. Проверяйте восстановление на отдельной копии.
 
-## Telegram
+### Telegram
 
 Бот принимает обновления только из настроенного положительного ID приватного чата. HTML-содержимое экранируется, ссылки на вакансии ограничены известными HTTPS-доменами источников.
 
@@ -370,7 +374,7 @@ print(backup_path)
 
 Доступны действия Approve, Skip и Reject с feedback. Сопроводительное письмо создаётся по запросу после подтверждения.
 
-## Конфигурация
+### Конфигурация
 
 Скопируйте `.env.example` в локальный, неотслеживаемый Git файл `.env`. Не помещайте реальные credentials или текст резюме в example-файл.
 
@@ -404,7 +408,7 @@ print(backup_path)
 | `TG_CHANNELS` | Публичные usernames каналов через запятую | См. `.env.example` |
 | `TELEGRAM_PROXY` | Необязательный proxy Telegram Bot API | Не задан |
 
-## Быстрый запуск
+### Быстрый запуск
 
 Требуется Python 3.10+, Telegram-бот и ключ OpenRouter либо локальный Ollama.
 
@@ -438,7 +442,7 @@ docker compose logs -f bot
 
 Опциональный профиль локального Ollama: `docker compose --profile local-ollama up -d --build`; перед запуском установите `USE_OPENROUTER=false`.
 
-## Тестирование
+### Тестирование
 
 ```bash
 python -m pip install -r requirements-dev.txt
@@ -459,7 +463,7 @@ docker build --pull --tag job-hunter:local .
 
 GitHub Actions запускает lint, compilation, tests, repository hygiene, аудит runtime-зависимостей, Compose validation, Docker build и Gitleaks history scan на Python 3.10 и 3.12.
 
-## Безопасность
+### Безопасность
 
 - Репозиторий должен оставаться приватным. Не меняйте его видимость и права доступа.
 - Не добавляйте в Git или Docker build context файлы `.env`, SQLite и WAL/SHM sidecars, backups, logs, Telethon sessions и материалы резюме.
@@ -469,7 +473,7 @@ GitHub Actions запускает lint, compilation, tests, repository hygiene, 
 - Docker volumes постоянные. Не удаляйте их при обычном обновлении.
 - Не отключайте и не ослабляйте Gitleaks и аудит зависимостей ради зелёной сборки.
 
-## Диагностика
+### Диагностика
 
 | Симптом | Что проверить |
 |---|---|
@@ -482,7 +486,7 @@ GitHub Actions запускает lint, compilation, tests, repository hygiene, 
 | Connectivity diagnostics завершились успешно, но показали ошибки | `python main.py --check` носит информационный характер и всегда возвращает 0. Для exit status используйте `python main.py --verify`. |
 | Telethon не находит вакансии | Проверьте opt-in, API credentials, доступность каналов и заранее авторизованный файл сессии. |
 
-## Ограничения
+### Ограничения
 
 - Схемы внешних API, rate limits и цены провайдеров могут меняться.
 - Удаление вакансии на источнике не удаляет автоматически локальную историю.
@@ -494,7 +498,7 @@ GitHub Actions запускает lint, compilation, tests, repository hygiene, 
 - Habr Career отключён до появления совместимой требованиям интеграции.
 - Реальную работу с credentials необходимо отдельно проверить в целевом окружении.
 
-## Синтетический пример вакансии
+### Синтетический пример вакансии
 
 Пример вымышленный и не содержит данных реального работодателя, кандидата или вакансии.
 
@@ -513,6 +517,6 @@ GitHub Actions запускает lint, compilation, tests, repository hygiene, 
 
 Первый запуск добавляет `demo:platform-001`; следующие обнаруживают тот же стабильный ID и пропускают повторную оценку и запись. Stage 1 проверяет релевантность, Stage 2 выставляет балл, после чего подходящий результат сохраняется для Telegram. Сопроводительное письмо создаётся только после явного подтверждения.
 
-## Лицензия
+### Лицензия
 
 MIT. См. [LICENSE](LICENSE).
