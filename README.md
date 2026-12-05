@@ -61,7 +61,7 @@ OPENROUTER_API_KEY=...
 python main.py
 ```
 
-OpenRouter is selected by default. If `USE_OPENROUTER=true` and the API key is missing, the application reports a configuration error; it does not silently switch providers.
+OpenRouter is selected by default. The example uses the standard (not `:free`) Nemotron 3.5 Lightning endpoint; paid inference may incur charges. Check current model pricing and provider data policies before sending resume content. Do not send resumes, credentials, or other personal/confidential data to free endpoints: some free providers explicitly prohibit that use. If `USE_OPENROUTER=true` and the API key is missing, the application reports a configuration error; it does not silently switch providers.
 
 ## Environment
 
