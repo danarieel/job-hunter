@@ -102,7 +102,7 @@ def scrub_payload(obj: Any) -> Any:
     """Recursively redact secret/PII fields and sensitive fragments in text."""
     if isinstance(obj, Mapping):
         return {
-            key: REDACTED if _normalise_key(key) in SENSITIVE_KEYS | PII_KEYS else scrub_payload(value)
+            key: REDACTED if _normalise_key(key) in _NORMALISED_SENSITIVE_KEYS else scrub_payload(value)
             for key, value in obj.items()
         }
     if isinstance(obj, list):
