@@ -132,7 +132,7 @@ class CircuitBreaker:
                     self._half_open_successes = 0
                     self._last_failure = None
                     log.info("Circuit breaker CLOSED")
-            else:
+            elif self._state == "closed":
                 self._failures = 0
                 self._last_failure = None
 
