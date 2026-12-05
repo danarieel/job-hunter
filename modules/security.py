@@ -1,18 +1,17 @@
-"""Security helpers for LLM payloads and logs.
+"""Redact credentials and personally identifiable information.
 
-Goals:
-* Never leak secrets (API keys, tokens, passwords) into LLM prompts/logs.
-* Never hard-code secrets — everything comes from env vars / `.env` (ignored by git).
-* Use `.gitignore` for `.env`, `job_hunter.sqlite`, `.tg_session`.
+The helpers in this module are intended for outbound LLM payloads and logs.
+They are defense-in-depth controls, not a substitute for data minimization.
 """
-
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 
-# Keys that *must never* travel inside LLM payloads as raw values.
+REDACTED = "[REDACTED]"
+
 SENSITIVE_KEYS = {
     "api_key",
     "apikey",
@@ -25,61 +24,112 @@ SENSITIVE_KEYS = {
     "bearer_token",
     "client_secret",
     "refresh_token",
-    "key",
+    "private_key",
+    "authorization",
+    "proxy_authorization",
+    "cookie",
+    "set_cookie",
+    "session",
+    "session_string",
+    "telegram_api_hash",
+    "telegram_bot_token",
+    "openrouter_api_key",
+    "hh_access_token",
 }
 
-# Patterns found inside free-form text (e.g. resume / vacancy description)
-# that look like credentials and must be redacted before hitting the LLM.
-SECRET_PATTERNS = [
-    re.compile(r"Bearer\s+[A-Za-z0-9_.\-+/=]{10,}", re.IGNORECASE),
-    re.compile(r"(?:Authorization|Api-Key|X-Api-Key)\s*:\s*[^\s,;}]+", re.IGNORECASE),
-    re.compile(r"(?:token|secret|key|password)\s*[:=]\s*[^\s,;}]{8,}", re.IGNORECASE),
-]
+PII_KEYS = {
+    "email",
+    "email_address",
+    "phone",
+    "phone_number",
+    "mobile",
+    "full_name",
+    "first_name",
+    "last_name",
+    "date_of_birth",
+    "birth_date",
+    "address",
+    "home_address",
+    "chat_id",
+    "user_id",
+    "telegram_id",
+    "username",
+}
+
+_KEY_NORMALIZER = re.compile(r"[^a-z0-9]")
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]+=*"),
+    re.compile(r"(?i)\bBasic\s+[A-Za-z0-9+/]+=*"),
+    re.compile(r"(?i)\b(?:authorization|proxy-authorization|api[-_]?key|x-api-key)\s*[:=]\s*[^\s,;}]+"),
+    re.compile(
+        r"(?i)\b(?:access[-_]?token|refresh[-_]?token|auth[-_]?token|client[-_]?secret|"
+        r"api[-_]?key|password|passwd|secret|token)\s*[:=]\s*[^\s,;}]+"
+    ),
+    re.compile(r"\b\d{6,}:[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"(?i)https?://[^\s/@:]+:[^\s/@]+@"),
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+)
+_EMAIL_PATTERN = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+_PHONE_PATTERN = re.compile(r"(?<!\w)\+?\d[\d().\s-]{7,}\d(?!\w)")
+
+
+def _normalise_key(key: Any) -> str:
+    """Normalise key spelling so snake, kebab, and camel variants match."""
+    return _KEY_NORMALIZER.sub("", str(key).casefold())
+
+
+def _mask_phone(match: re.Match[str]) -> str:
+    """Mask a phone-like sequence only when it contains 9 to 15 digits."""
+    digits = re.sub(r"\D", "", match.group(0))
+    return REDACTED if 9 <= len(digits) <= 15 else match.group(0)
 
 
 def mask_text(text: str) -> str:
-    """Redact credential-looking fragments inside a free-form string."""
-    if not text:
+    """Redact credential patterns, email addresses, and phone-like PII."""
+    if not isinstance(text, str) or not text:
         return text
     masked = text
-    for pat in SECRET_PATTERNS:
-        masked = pat.sub("[REDACTED]", masked)
-    return masked
+    for pattern in _SECRET_PATTERNS:
+        masked = pattern.sub(REDACTED, masked)
+    masked = _EMAIL_PATTERN.sub(REDACTED, masked)
+    return _PHONE_PATTERN.sub(_mask_phone, masked)
 
 
 def scrub_payload(obj: Any) -> Any:
-    """Recursively scrub sensitive dict keys from JSON payloads bound for an LLM."""
-    if isinstance(obj, dict):
-        out = {}
-        for k, v in obj.items():
-            if str(k).lower() in SENSITIVE_KEYS:
-                out[k] = "[REDACTED]"
-            else:
-                out[k] = scrub_payload(v)
-        return out
+    """Recursively redact secret/PII fields and sensitive fragments in text."""
+    if isinstance(obj, Mapping):
+        return {
+            key: REDACTED if _normalise_key(key) in SENSITIVE_KEYS | PII_KEYS else scrub_payload(value)
+            for key, value in obj.items()
+        }
     if isinstance(obj, list):
         return [scrub_payload(item) for item in obj]
+    if isinstance(obj, tuple):
+        return tuple(scrub_payload(item) for item in obj)
     if isinstance(obj, str):
         return mask_text(obj)
     return obj
 
 
-def scrub_json(payload: dict) -> str:
-    """Return JSON-safe string with sensitive keys redacted (for debugging logs)."""
-    return json.dumps(scrub_payload(payload), ensure_ascii=False)
+def scrub_json(payload: Any) -> str:
+    """Serialize a redacted payload as Unicode-preserving JSON."""
+    return json.dumps(scrub_payload(payload), ensure_ascii=False, default=str)
 
 
-def extract_sensitive_keys(payload: dict) -> list[str]:
-    """Return names of sensitive keys detected in a payload (for audit)."""
+def extract_sensitive_keys(payload: Any) -> list[str]:
+    """Return original names of secret and PII fields found recursively."""
     found: list[str] = []
 
     def walk(obj: Any) -> None:
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                if str(k).lower() in SENSITIVE_KEYS:
-                    found.append(str(k))
-                walk(v)
-        elif isinstance(obj, list):
+        if isinstance(obj, Mapping):
+            for key, value in obj.items():
+                if _normalise_key(key) in SENSITIVE_KEYS | PII_KEYS:
+                    found.append(str(key))
+                walk(value)
+        elif isinstance(obj, (list, tuple)):
             for item in obj:
                 walk(item)
 
