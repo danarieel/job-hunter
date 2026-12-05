@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import logging
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,24 +38,23 @@ log = logging.getLogger("main")
 def _parse_interval() -> int:
     """Read HARVEST_INTERVAL env var, default 900 (15 min)."""
     try:
-        return int(config.HARVEST_INTERVAL or "900")
+        interval = int(config.HARVEST_INTERVAL or "900")
     except (ValueError, TypeError):
         return 900
+    return interval if interval > 0 else 900
 
 
 async def _one_harvest(db: Database, sources: list[str] | None = None) -> int:
-    """Run a single harvest cycle, log details, return number of added vacancies."""
+    """Run one adapter-backed harvest cycle and deliver resulting cards."""
     try:
-        log.info("Starting harvest cycle (sources=%s)...", sources or "all")
-        if sources and sources != ["all"]:
-            added = await hunter.harvest_all_sources(db, sources)
-        else:
-            added = await hunter.harvest(db)
+        selected = None if not sources or sources == ["all"] else sources
+        log.info("Starting harvest cycle (sources=%s)...", selected or "all")
+        added = await hunter.harvest_all_sources(db, sources=selected)
         sent = await tg_bot.send_pending_cards()
         log.info("Harvest done: added %d new, sent %d cards to Telegram", added, sent)
         return added
-    except Exception:
-        log.exception("Harvest cycle failed")
+    except Exception as exc:
+        log.error("Harvest cycle failed: %s", mask_text(str(exc)))
         return 0
 
 
@@ -96,40 +96,39 @@ async def _run_checks() -> None:
             log.warning("Could not contact Telegram API: %s", mask_text(str(e)))
 
     # OpenRouter / Ollama connectivity
-    if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
-        try:
-            import httpx
-            async with httpx.AsyncClient() as tc:
-                resp = await tc.post(
-                    f"{config.OPENROUTER_BASE_URL}/chat/completions",
-                    json={
-                        "model": config.OPENROUTER_MODEL_STAGE1,
-                        "messages": [{"role": "user", "content": "ping"}],
-                        "temperature": 0,
-                        "max_tokens": 1,
-                    },
-                    headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
-                    timeout=10,
-                )
-                if resp.status_code == 200:
-                    log.info("OpenRouter API reachable, model config OK")
-                else:
-                    log.warning("OpenRouter returned HTTP %s", resp.status_code)
-        except Exception as e:
-            log.warning("Could not contact OpenRouter API: %s", mask_text(str(e)))
+    if config.USE_OPENROUTER:
+        if not config.OPENROUTER_API_KEY:
+            log.error("OPENROUTER_API_KEY is required when USE_OPENROUTER=true")
+        else:
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=10) as client:
+                    response = await client.get(
+                        f"{config.OPENROUTER_BASE_URL}/models",
+                        headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
+                    )
+                    response.raise_for_status()
+                log.info("OpenRouter API reachable")
+            except Exception as exc:
+                log.warning("Could not contact OpenRouter API: %s", mask_text(str(exc)))
     else:
         try:
             import httpx
-            async with httpx.AsyncClient() as tc:
-                ollama_tags_url = config.OLLAMA_URL.rsplit("/api/", 1)[0] + "/api/tags"
-                r = await tc.get(ollama_tags_url, timeout=5)
-                r.raise_for_status()
-                data = r.json()
-                models = data.get("models", [])
-                model_names = [m.get("name") for m in models]
-                log.info("Ollama reachable, models: %s", model_names)
-        except Exception as e:
-            log.warning("Ollama not reachable (is docker compose up?): %s", mask_text(str(e)))
+
+            tags_url = config.OLLAMA_URL.rsplit("/api/", 1)[0] + "/api/tags"
+            async with httpx.AsyncClient(timeout=5) as client:
+                response = await client.get(tags_url)
+                response.raise_for_status()
+                payload = response.json()
+            models = [
+                model.get("name")
+                for model in payload.get("models", [])
+                if isinstance(model, dict)
+            ]
+            log.info("Ollama reachable, models: %s", models)
+        except Exception as exc:
+            log.warning("Ollama not reachable: %s", mask_text(str(exc)))
 
     # HH token presence
     try:
@@ -138,12 +137,19 @@ async def _run_checks() -> None:
         if tok:
             log.info("HH env token is present (will use unless revoked)")
         else:
-            log.warning("HH token not available – hh.ru harvest will return 0 until token is set")
-    except Exception as e:
-        log.warning("HH token check failed: %s", mask_text(str(e)))
+     # hh.ru API connectivity through the source adapter
+    try:
+        from modules.sources import get_source
+
+        source = get_source("hh")
+        async with source:
+            vacancies = await source.search("DevOps", per_page=1)
+        log.info("HH API reachable, returned %d sample vacancies", len(vacancies))
+    except Exception as exc:
+        log.warning("HH API check failed: %s", mask_text(str(exc)))
 
 
-async def main() -> None:
+async def main(sources: list[str] | None = None) -> None:
     if not config.TELEGRAM_BOT_TOKEN:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
     try:
@@ -171,14 +177,14 @@ async def main() -> None:
     await asyncio.sleep(3)  # give session time to initialize
 
     # Run immediate harvest on start (visible right away)
-    added = await _one_harvest(db)
+    added = await _one_harvest(db, sources=sources)
     if added:
         log.info("Initial harvest added %d new vacancies – cards will appear in Telegram", added)
 
     # Launch continuous harvesting in background
     env_interval = _parse_interval()
     log.info("Starting background harvest every %s seconds", env_interval)
-    asyncio.create_task(periodic_harvest(db, env_interval, sources=args.sources))
+    asyncio.create_task(periodic_harvest(db, env_interval, sources=sources))
 
     # Keep running
     await poll_task
@@ -260,4 +266,4 @@ if __name__ == "__main__":
         asyncio.run(_demo())
         sys.exit(0)
 
-    asyncio.run(main())
+    asyncio.run(main(args.sources))
