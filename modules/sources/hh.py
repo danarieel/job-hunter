@@ -34,7 +34,7 @@ class HHSource(BaseSource):
     """hh.ru vacancies via REST API and optional OAuth client credentials."""
 
     SOURCE_KEY = "hh"
-    BASE_URL = "https://api.hh.ru"
+    BASE_URL = config.HH_API
     DEFAULT_HEADERS = {"User-Agent": "JobHunter/1.0 (job-hunter-bot)"}
     RATE_LIMIT = 0.5
     BURST = 1
@@ -107,8 +107,6 @@ class HHSource(BaseSource):
         }
         if extra_params.get("experience"):
             params["experience"] = extra_params["experience"]
-        if extra_params.get("schedule"):
-            params["schedule"] = extra_params["schedule"]
 
         if self._client is None:
             raise RuntimeError("hh.ru source is not initialized")
