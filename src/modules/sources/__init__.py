@@ -60,13 +60,24 @@ class RateLimiter:
     """Concurrency-safe token-bucket rate limiter with burst allowance."""
 
     def __init__(self, rate: float, burst: int = 1):
-        if rate <= 0:
-            raise ValueError("rate must be greater than zero")
-        if burst < 1:
-            raise ValueError("burst must be at least one")
-        self.rate = rate
-        self.burst = burst
-        self._tokens = float(burst)
+        try:
+            rate_value = float(rate)
+            burst_value = float(burst)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("rate and burst must be finite positive numbers") from exc
+        if (
+            isinstance(rate, bool)
+            or not math.isfinite(rate_value)
+            or rate_value <= 0
+            or isinstance(burst, bool)
+            or not math.isfinite(burst_value)
+            or burst_value < 1
+            or not burst_value.is_integer()
+        ):
+            raise ValueError("rate and burst must be finite positive numbers")
+        self.rate = rate_value
+        self.burst = int(burst_value)
+        self._tokens = float(self.burst)
         self._last = time.monotonic()
         self._lock = asyncio.Lock()
 
@@ -95,14 +106,23 @@ class CircuitBreaker:
         recovery_timeout: float = 60.0,
         half_open_max_calls: int = 1,
     ):
-        if failure_threshold < 1:
-            raise ValueError("failure_threshold must be at least one")
-        if recovery_timeout <= 0:
-            raise ValueError("recovery_timeout must be greater than zero")
-        if half_open_max_calls < 1:
-            raise ValueError("half_open_max_calls must be at least one")
+        try:
+            recovery_value = float(recovery_timeout)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("invalid circuit breaker configuration") from exc
+        if (
+            isinstance(failure_threshold, bool)
+            or not isinstance(failure_threshold, int)
+            or failure_threshold < 1
+            or not math.isfinite(recovery_value)
+            or recovery_value <= 0
+            or isinstance(half_open_max_calls, bool)
+            or not isinstance(half_open_max_calls, int)
+            or half_open_max_calls < 1
+        ):
+            raise ValueError("invalid circuit breaker configuration")
         self.failure_threshold = failure_threshold
-        self.recovery_timeout = recovery_timeout
+        self.recovery_timeout = recovery_value
         self.half_open_max_calls = half_open_max_calls
         self._failures = 0
         self._last_failure: float | None = None
@@ -200,12 +220,19 @@ class BaseSource(abc.ABC):
     ):
         effective_rate = self.RATE_LIMIT if rate_limit is None else rate_limit
         effective_burst = self.BURST if burst is None else burst
-        self.timeout = self.TIMEOUT if timeout is None else timeout
+        try:
+            self.timeout = float(self.TIMEOUT if timeout is None else timeout)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("timeout must be a finite positive number") from exc
         self.max_retries = self.MAX_RETRIES if max_retries is None else max_retries
-        if self.timeout <= 0:
-            raise ValueError("timeout must be greater than zero")
-        if self.max_retries < 1:
-            raise ValueError("max_retries must be at least one")
+        if (
+            not math.isfinite(self.timeout)
+            or self.timeout <= 0
+            or isinstance(self.max_retries, bool)
+            or not isinstance(self.max_retries, int)
+            or self.max_retries < 1
+        ):
+            raise ValueError("timeout and max_retries must be valid positive values")
         self.rate_limiter = RateLimiter(rate=effective_rate, burst=effective_burst)
         self.circuit = CircuitBreaker()
         self._headers = {**self.DEFAULT_HEADERS, **(headers or {})}
@@ -243,6 +270,19 @@ class BaseSource(abc.ABC):
         per_page: int = 50,
         **extra_params,
     ) -> list[Vacancy]:
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if not query.strip():
+            return []
+        if (
+            isinstance(page, bool)
+            or not isinstance(page, int)
+            or page < 0
+            or isinstance(per_page, bool)
+            or not isinstance(per_page, int)
+            or per_page < 1
+        ):
+            raise ValueError("page must be a non-negative integer and per_page must be positive")
         if not await self.circuit.can_execute():
             self._stats["circuit_open"] += 1
             raise CircuitOpenError(f"Circuit breaker open for {self.SOURCE_KEY}")
