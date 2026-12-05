@@ -25,7 +25,7 @@
 
 The branch-head CI run `47459392538` completed successfully for commit `1920cf63` before the final documentation-only and verification-script updates. Both Python matrix jobs passed all steps: dependency installation, Ruff, compile, pytest, repository path audit, pip-audit, Docker Compose validation, and application image build. The separate Gitleaks history scan also passed.
 
-A new CI run is required for the final branch head after the documentation and tooling changes in this PR.
+After the final documentation, model-default, and CLI updates, branch-head CI run `47459997576` completed successfully for commit `492f2cac`. Both Python matrix jobs passed all validation steps, and the Gitleaks history scan passed.
 
 ## Privacy and Git-history limitations
 
