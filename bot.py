@@ -748,7 +748,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
             await q.message.edit_text(
                 "🚀 <b>Быстрый старт</b>\n\n"
                 "1. Запустите: <code>python main.py</code>\n"
-                "2. /start — бот запомнит ваш chat_id.\n"
+                "2. Укажите положительный приватный TELEGRAM_CHAT_ID в .env.\n"
                 "3. Бот сразу соберёт вакансии и пришлёт карточки.\n"
                 "4. В карточке: ✅ Одобрить · ⏭️ Скип · 🚫 Отклонить\n"
                 "5. 🚫 Отклонить → напишите причину одним сообщением.\n"
@@ -816,11 +816,10 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 "Полезные:\n"
                 "<code>TELEGRAM_PROXY</code> — socks5/http прокси\n"
                 "<code>OPENROUTER_API_KEY</code> — ключ OpenRouter\n"
-                "<code>HH_ACCESS_TOKEN</code> — токен hh.ru (иначе демо)\n"
+                "<code>HH_ACCESS_TOKEN</code> — необязательный OAuth-токен hh.ru\n"
                 "<code>HARVEST_INTERVAL</code> — интервал сбора (сек)\n"
                 "<code>SCORE_THRESHOLD</code> — порог оценки\n\n"
-                "🔒 <code>.env</code> в <code>.gitignore</code>, "
-                "никогда не попадает в git или LLM.",
+                "🔒 Файл <code>.env</code> исключён из Git. Не вставляйте секреты в резюме или пользовательские сообщения.",
                 parse_mode="HTML",
                 reply_markup=_help_menu(),
             )
@@ -836,7 +835,7 @@ def register_handlers(dispatcher: Dispatcher) -> None:
                 "нажмите /start.\n\n"
                 "• <b>Таймауты</b> — задайте <code>TELEGRAM_PROXY</code>.\n\n"
                 "• <b>OpenRouter 401/429</b> — проверьте <code>OPENROUTER_API_KEY</code> и лимиты.\n\n"
-                "• <b>Нет вакансий с hh</b> — нужен <code>HH_ACCESS_TOKEN</code>.\n\n"
+                "• <b>Нет вакансий с hh</b> — проверьте доступность API, сеть и OAuth-настройки.\n\n"
                 "• Диагностика: <code>python main.py --check</code>.",
                 parse_mode="HTML",
                 reply_markup=_help_menu(),
