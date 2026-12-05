@@ -29,7 +29,7 @@ OLLAMA_TIMEOUT = _int_env("OLLAMA_TIMEOUT", 300, minimum=1)
 DB_PATH = os.getenv("DB_PATH", "job_hunter.sqlite")
 
 # hh.ru API and OAuth
-HH_API = os.getenv("HH_API", "https://api.hh.ru/vacancies")
+HH_API = os.getenv("HH_API", "https://api.hh.ru").rstrip("/")
 HH_CLIENT_ID = os.getenv("HH_CLIENT_ID", "")
 HH_CLIENT_SECRET = os.getenv("HH_CLIENT_SECRET", "")
 HH_ACCESS_TOKEN = os.getenv("HH_ACCESS_TOKEN", "")
@@ -43,7 +43,6 @@ HH_QUERIES = [
     if query.strip()
 ]
 HH_EXPERIENCE = os.getenv("HH_EXPERIENCE", "between1And3")
-HH_SCHEDULE = os.getenv("HH_SCHEDULE", "remote")
 HH_PER_PAGE = _int_env("HH_PER_PAGE", 100, minimum=1)
 HH_MAX_PAGES = _int_env("HH_MAX_PAGES", 3, minimum=1)
 HH_PROXY = os.getenv("HH_PROXY", "")
