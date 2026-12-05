@@ -7,8 +7,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+SRC = ROOT / "src"
+for import_path in (SRC, ROOT):
+    if str(import_path) not in sys.path:
+        sys.path.insert(0, str(import_path))
 
 from dotenv import load_dotenv
 
@@ -223,7 +225,7 @@ def test_hh_parser_tolerates_malformed_optional_fields() -> None:
 
 @pytest.mark.asyncio
 async def test_hh_source_uses_configured_static_token(monkeypatch) -> None:
-    import config
+    from configs import config
     from modules.sources import get_source
 
     monkeypatch.setattr(config, "HH_ACCESS_TOKEN", "synthetic-token")
