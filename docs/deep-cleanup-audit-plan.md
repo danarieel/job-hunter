@@ -53,7 +53,19 @@ The requested branch name `refactor/deep-cleanup` already existed and had diverg
 
 ## Validation status
 
-Automated validation is pending for the final pull-request head. Do not treat local reasoning or the existence of tests as proof that the checks passed. The PR CI matrix must pass on Python 3.10 and 3.12, including Ruff, compileall, pytest, repository hygiene, pip-audit, Compose validation, Docker build, and the Gitleaks history scan.
+GitHub Actions CI run [#580](https://github.com/danarieel/job-hunter/actions/runs/47527317560) completed successfully on commit `11991708fd86f4f31a25955a23e2867511d86581`.
+
+| Check | Python 3.10 | Python 3.12 |
+|---|---:|---:|
+| Ruff | Passed | Passed |
+| compileall | Passed | Passed |
+| pytest | Passed | Passed |
+| Repository artifact path audit | Passed | Passed |
+| Runtime dependency audit | Passed | Passed |
+| Docker Compose validation | Passed | Passed |
+| Application image build | Passed | Passed |
+
+The separate Gitleaks history scan also passed. These results apply to the exact commit above; any subsequent source change requires a fresh CI run.
 
 ## Remaining operational checks
 
