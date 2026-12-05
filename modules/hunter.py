@@ -382,10 +382,24 @@ async def _stage2(
             f" Отклики пользователя: {fb_lines}"
         )
     data = await _llm(client, prompt, stage=2)
+    score_value = data.get("score")
+    if isinstance(score_value, bool):
+        raise LLMResponseError("Stage 2 response contains an invalid score")
+    try:
+        score = int(score_value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise LLMResponseError("Stage 2 response is missing a numeric score") from exc
+    if not 1 <= score <= 10:
+        raise LLMResponseError("Stage 2 score must be between 1 and 10")
+
+    verdict = data.get("verdict")
+    cover_letter = data.get("cover_letter", "")
+    if not isinstance(verdict, str) or not isinstance(cover_letter, str):
+        raise LLMResponseError("Stage 2 response contains invalid text fields")
     return {
-        "score": int(data.get("score", 0)),
-        "verdict": data.get("verdict", ""),
-        "cover_letter": data.get("cover_letter", ""),
+        "score": score,
+        "verdict": verdict,
+        "cover_letter": cover_letter,
     }
 
 
