@@ -174,3 +174,18 @@ def test_format_card_rejects_unsafe_urls_and_malformed_scores() -> None:
     assert "href=" not in card
     assert "<b>10</b>" not in card
     assert "—/10" in card
+
+
+
+def test_safe_url_rejects_host_spoofing_and_credentials() -> None:
+    assert tg_bot._safe_url("https://hh.ru.evil.example/vacancy/1", "hh") == ""
+    assert tg_bot._safe_url("https://user:password@hh.ru/vacancy/1", "hh") == ""
+    assert tg_bot._safe_url("http://hh.ru/vacancy/1", "hh") == ""
+
+
+def test_score_value_rejects_invalid_values() -> None:
+    assert tg_bot._score_value(8) == 8
+    assert tg_bot._score_value("7") == 7
+    assert tg_bot._score_value(True) is None
+    assert tg_bot._score_value("<b>10</b>") is None
+    assert tg_bot._score_value(11) is None
