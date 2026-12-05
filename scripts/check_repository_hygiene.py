@@ -8,16 +8,18 @@ from pathlib import PurePosixPath
 
 
 _SENSITIVE_SUFFIX = re.compile(
-    r"(?i)\.(?:sqlite3?|db)(?:[-.].*)?$|"
-    r"(?i)\.(?:dump(?:\.gz)?|backup|bak|session(?:-journal)?|pem|key|p12|pfx)$|"
-    r"(?i)\.sql\.gz$"
+    r"(?i)(?:\\.(?:sqlite3?|db)(?:[-.].*)?|"
+    r"\\.(?:dump(?:\\.gz)?|backup|bak|session(?:-journal)?|pem|key|p12|pfx)|"
+    r"\\.sql\\.gz)$"
 )
 _SENSITIVE_BASENAMES = {"id_rsa", "id_ed25519"}
 
 
 def is_sensitive_path(path: str) -> bool:
     """Return whether a repository path looks like private runtime data."""
-    normalized = path.replace("\\", "/").lstrip("./")
+    normalized = path.replace("\\\\", "/")
+    if normalized.startswith("./"):
+        normalized = normalized[2:]
     basename = PurePosixPath(normalized).name.casefold()
 
     if normalized == ".env.example":
@@ -34,16 +36,20 @@ def is_sensitive_path(path: str) -> bool:
 def _git_paths(command: list[str]) -> list[str]:
     """Return NUL-delimited paths emitted by Git."""
     result = subprocess.run(command, check=True, capture_output=True)
-    return [item.decode("utf-8", errors="replace") for item in result.stdout.split(b"\0") if item]
+    return [item.decode("utf-8", errors="replace") for item in result.stdout.split(b"\\0") if item]
 
 
 def find_sensitive_paths() -> list[str]:
     """Scan both the index and reachable Git history without reading file contents."""
     tracked = _git_paths(["git", "ls-files", "-z"])
-    history = _git_paths(["git", "rev-list", "--objects", "--all", "--", "."])
+    history_result = subprocess.run(
+        ["git", "rev-list", "--objects", "--all"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     candidates = set(tracked)
-
-    for entry in history:
+    for entry in history_result.stdout.splitlines():
         _, separator, path = entry.partition(" ")
         if separator:
             candidates.add(path)
