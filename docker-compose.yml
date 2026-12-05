@@ -9,7 +9,7 @@ services:
     environment:
       DB_PATH: /data/job_hunter.sqlite
       TELEGRAM_SESSION_PATH: /data/.tg_session
-      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434/api/generate}
+      OLLAMA_URL: http://ollama:11434/api/generate
     volumes:
       - job_hunter_data:/data
     restart: unless-stopped
