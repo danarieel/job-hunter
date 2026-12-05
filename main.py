@@ -103,36 +103,41 @@ async def _run_checks() -> None:
         else:
             try:
                 import httpx
-            async with httpx.AsyncClient() as tc:
-                resp = await tc.post(
-                    f"{config.OPENROUTER_BASE_URL}/chat/completions",
-                    json={
-                        "model": config.OPENROUTER_MODEL_STAGE1,
-                        "messages": [{"role": "user", "content": "ping"}],
-                        "temperature": 0,
-                        "max_tokens": 1,
-                    },
-                    headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
-                    timeout=10,
-                )
-                if resp.status_code == 200:
+
+                async with httpx.AsyncClient() as tc:
+                    resp = await tc.post(
+                        f"{config.OPENROUTER_BASE_URL}/chat/completions",
+                        json={
+                            "model": config.OPENROUTER_MODEL_STAGE1,
+                            "messages": [{"role": "user", "content": "ping"}],
+                            "temperature": 0,
+                            "max_tokens": 1,
+                        },
+                        headers={
+                            "Authorization": f"Bearer {config.OPENROUTER_API_KEY}"
+                        },
+                        timeout=10,
+                    )
+                    resp.raise_for_status()
                     log.info("OpenRouter API reachable, model config OK")
-                else:
-                    log.warning("OpenRouter returned HTTP %s", resp.status_code)
-        except Exception as e:
-            log.warning("Could not contact OpenRouter API: %s", e)
+            except Exception as e:
+                log.warning("Could not contact OpenRouter API: %s", e)
     else:
         try:
             import httpx
+
+            ollama_base_url = config.OLLAMA_URL.rsplit("/api/", 1)[0]
             async with httpx.AsyncClient() as tc:
-                r = await tc.get("http://localhost:11434/api/tags", timeout=5)
-                r.raise_for_status()
-                data = r.json()
-                models = data.get("models", [])
-                model_names = [m.get("name") for m in models]
+                response = await tc.get(
+                    f"{ollama_base_url}/api/tags",
+                    timeout=5,
+                )
+                response.raise_for_status()
+                models = response.json().get("models", [])
+                model_names = [model.get("name") for model in models]
                 log.info("Ollama reachable, models: %s", model_names)
         except Exception as e:
-            log.warning("Ollama not reachable (is docker compose up?): %s", e)
+            log.warning("Ollama not reachable: %s", e)
 
     # HH API authentication and reachability
     try:
