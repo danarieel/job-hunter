@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-import config
+from configs import config
 from modules import security
 from modules import sources as _sources  # noqa: F401  (registers all source adapters)
 

@@ -26,11 +26,12 @@ dev = [
 ]
 
 [tool.setuptools]
-py-modules = ["bot", "config", "main"]
+package-dir = {"" = "src", "configs" = "configs"}
+py-modules = ["bot", "main"]
 
 [tool.setuptools.packages.find]
-where = ["."]
-include = ["modules*"]
+where = ["src", "."]
+include = ["modules*", "configs*"]
 
 [tool.ruff]
 line-length = 120

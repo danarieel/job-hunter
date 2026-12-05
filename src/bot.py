@@ -18,7 +18,7 @@ from aiogram import BaseMiddleware, Bot, Dispatcher, F, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-import config
+from configs import config
 from modules import hunter
 from modules.database import Database
 from modules.security import mask_text

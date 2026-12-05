@@ -197,8 +197,13 @@ CI runs these checks on Python 3.10 and 3.12 and scans Git history for secrets.
 ```text
 job-hunter/
 ├── main.py
-├── bot.py
-├── config.py
+├── configs/
+│   ├── __init__.py
+│   └── config.py
+├── src/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── bot.py
 ├── Dockerfile
 ├── Dockerfile-ollama
 ├── docker-compose.yml
@@ -209,16 +214,19 @@ job-hunter/
 ├── .github/workflows/ci.yml
 ├── docs/
 │   └── deep-cleanup-audit-plan.md
-├── modules/
-│   ├── database.py
-│   ├── hunter.py
-│   ├── security.py
-│   ├── verify.py
-│   ├── prompts/
-│   └── sources/
-│       ├── __init__.py
-│       ├── hh.py
-│       └── telegram.py
+│   └── modules/
+│       ├── database.py
+│       ├── hunter.py
+│       ├── security.py
+│       ├── verify.py
+│       ├── prompts/
+│       └── sources/
+│           ├── __init__.py
+│           ├── hh.py
+│           └── telegram.py
+├── scripts/
+│   ├── check_repository_hygiene.py
+│   └── verify.sh
 └── tests/
     ├── test_bot.py
     ├── test_database.py

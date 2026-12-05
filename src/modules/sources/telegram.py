@@ -13,7 +13,7 @@ except ImportError:
     TelegramClient = None
     TELETHON_AVAILABLE = False
 
-import config
+from configs import config
 from modules.security import mask_text
 from modules.sources import BaseSource, Vacancy, register_source
 

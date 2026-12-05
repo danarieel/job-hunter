@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import httpx
 
-import config
+from configs import config
 from modules.sources import BaseSource, RateLimitError, Vacancy, register_source
 
 log = logging.getLogger(__name__)

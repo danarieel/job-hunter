@@ -17,7 +17,7 @@ def _int_env(name: str, default: int, minimum: int | None = None) -> int:
     return value
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 # LLM / Ollama
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")

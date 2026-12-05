@@ -353,8 +353,8 @@ async def test_hh_source_refreshes_oauth_token_after_401(monkeypatch) -> None:
     source = HHSource()
     fake_client = FakeHTTPClient()
     source._client = fake_client
-    monkeypatch.setattr("config.HH_CLIENT_ID", "synthetic-client")
-    monkeypatch.setattr("config.HH_CLIENT_SECRET", "synthetic-secret")
+    monkeypatch.setattr("configs.config.HH_CLIENT_ID", "synthetic-client")
+    monkeypatch.setattr("configs.config.HH_CLIENT_SECRET", "synthetic-secret")
     monkeypatch.setattr(
         source,
         "auth_headers",

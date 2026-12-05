@@ -28,7 +28,7 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
 
-import config
+from configs import config
 from modules import hunter, security
 from modules.database import Database
 
