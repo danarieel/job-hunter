@@ -189,3 +189,72 @@ def test_score_value_rejects_invalid_values() -> None:
     assert tg_bot._score_value(True) is None
     assert tg_bot._score_value("<b>10</b>") is None
     assert tg_bot._score_value(11) is None
+
+
+@pytest.mark.asyncio
+async def test_send_pending_cards_does_not_send_already_sent_vacancy(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from modules.database import Database
+
+    database = Database(tmp_path / "telegram-delivery.sqlite")
+    database.init()
+    vacancy = {
+        "id": "telegram-delivery-once",
+        "source": "hh",
+        "title": "Synthetic SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://hh.ru/vacancy/123",
+        "score": 8,
+    }
+    assert database.add_vacancy(vacancy) is True
+    fake_bot = type("FakeBot", (), {"send_message": AsyncMock()})()
+
+    monkeypatch.setattr(tg_bot, "db", database)
+    monkeypatch.setattr(tg_bot, "bot_instance", fake_bot)
+    monkeypatch.setattr(tg_bot.config, "TELEGRAM_CHAT_ID", "123456")
+
+    try:
+        assert await tg_bot.send_pending_cards() == 1
+        assert await tg_bot.send_pending_cards() == 0
+        assert fake_bot.send_message.await_count == 1
+        assert database.get_vacancy_by_id(vacancy["id"])["status"] == "sent"
+    finally:
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_send_pending_cards_releases_claim_after_telegram_failure(monkeypatch, tmp_path):
+    from unittest.mock import AsyncMock
+
+    from modules.database import Database
+
+    database = Database(tmp_path / "telegram-failure.sqlite")
+    database.init()
+    vacancy = {
+        "id": "telegram-delivery-retry",
+        "source": "hh",
+        "title": "Synthetic SRE",
+        "employer": "Synthetic Corp",
+        "url": "https://hh.ru/vacancy/456",
+        "score": 8,
+    }
+    assert database.add_vacancy(vacancy) is True
+    fake_bot = type(
+        "FakeBot",
+        (),
+        {"send_message": AsyncMock(side_effect=[RuntimeError("synthetic Telegram outage"), None])},
+    )()
+
+    monkeypatch.setattr(tg_bot, "db", database)
+    monkeypatch.setattr(tg_bot, "bot_instance", fake_bot)
+    monkeypatch.setattr(tg_bot.config, "TELEGRAM_CHAT_ID", "123456")
+
+    try:
+        assert await tg_bot.send_pending_cards() == 0
+        assert database.get_vacancy_by_id(vacancy["id"])["status"] == "new"
+        assert await tg_bot.send_pending_cards() == 1
+        assert fake_bot.send_message.await_count == 2
+        assert database.get_vacancy_by_id(vacancy["id"])["status"] == "sent"
+    finally:
+        database.close()
