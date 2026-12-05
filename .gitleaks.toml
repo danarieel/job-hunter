@@ -1,0 +1,8 @@
+[allowlist]
+description = "Known synthetic credential fixture used by the security redaction test"
+paths = [
+  '''tests/test_security\.py''',
+]
+regexes = [
+  '''api_key=secret123''',
+]
