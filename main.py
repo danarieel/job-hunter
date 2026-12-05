@@ -71,31 +71,37 @@ async def periodic_harvest(db: Database, interval: int = 900, sources: list[str]
 
 
 async def _run_checks() -> None:
-    """Run health checks: Telegram token, OpenRouter / Ollama connectivity, HH API status."""
+    """Run read-only connectivity checks without creating or changing the database."""
     log.info("Running checks...")
 
-    db = Database(config.DB_PATH)
-    db.init()
-
-    # Telegram bot token
     if not config.TELEGRAM_BOT_TOKEN:
-        log.error("TELEGRAM_BOT_TOKEN not configured")
+        log.error("TELEGRAM_BOT_TOKEN is not configured")
     else:
         try:
             import httpx
-            async with httpx.AsyncClient() as tc:
-                r = await tc.get(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/getMe", timeout=10)
-                r.raise_for_status()
-                data = r.json()
-                if data.get("ok"):
-                    me = data.get("result", {})
-                    log.info("Telegram bot @%s is online", me.get("username"))
-                else:
-                    log.warning("Telegram API returned error: %s", data)
-        except Exception as e:
-            log.warning("Could not contact Telegram API: %s", mask_text(str(e)))
 
-    # OpenRouter / Ollama connectivity
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get(
+                    f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/getMe"
+                )
+                response.raise_for_status()
+                payload = response.json()
+            if isinstance(payload, dict) and payload.get("ok"):
+                username = payload.get("result", {}).get("username", "unknown")
+                log.info("Telegram bot @%s is online", username)
+            else:
+                log.warning("Telegram API returned an unsuccessful response")
+        except Exception as exc:
+            log.warning("Telegram API check failed: %s", mask_text(str(exc)))
+
+    try:
+        owner_chat_id = int(config.TELEGRAM_CHAT_ID)
+        if owner_chat_id <= 0:
+            raise ValueError
+        log.info("Private owner chat ID is configured")
+    except (TypeError, ValueError):
+        log.error("TELEGRAM_CHAT_ID must be a positive private-chat ID")
+
     if config.USE_OPENROUTER:
         if not config.OPENROUTER_API_KEY:
             log.error("OPENROUTER_API_KEY is required when USE_OPENROUTER=true")
@@ -109,9 +115,9 @@ async def _run_checks() -> None:
                         headers={"Authorization": f"Bearer {config.OPENROUTER_API_KEY}"},
                     )
                     response.raise_for_status()
-                log.info("OpenRouter API reachable")
+                log.info("OpenRouter API is reachable")
             except Exception as exc:
-                log.warning("Could not contact OpenRouter API: %s", mask_text(str(exc)))
+                log.warning("OpenRouter check failed: %s", mask_text(str(exc)))
     else:
         try:
             import httpx
@@ -126,38 +132,36 @@ async def _run_checks() -> None:
                 for model in payload.get("models", [])
                 if isinstance(model, dict)
             ]
-            log.info("Ollama reachable, models: %s", models)
+            log.info("Ollama is reachable; models: %s", models)
         except Exception as exc:
-            log.warning("Ollama not reachable: %s", mask_text(str(exc)))
+            log.warning("Ollama check failed: %s", mask_text(str(exc)))
 
-    # HH token presence
-    try:
-        from modules.hunter import _get_hh_token
-        tok = await _get_hh_token()
-        if tok:
-            log.info("HH env token is present (will use unless revoked)")
-        else:
-     # hh.ru API connectivity through the source adapter
     try:
         from modules.sources import get_source
 
         source = get_source("hh")
         async with source:
             vacancies = await source.search("DevOps", per_page=1)
-        log.info("HH API reachable, returned %d sample vacancies", len(vacancies))
+        log.info("HH API is reachable; returned %d sample vacancies", len(vacancies))
     except Exception as exc:
         log.warning("HH API check failed: %s", mask_text(str(exc)))
 
 
-async def main(sources: list[str] | None = None) -> None:
-    if not config.TELEGRAM_BOT_TOKEN:
-        raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
+def _validate_owner_chat_id() -> int:
+    """Return the configured private owner chat ID or fail with a safe message."""
     try:
         owner_chat_id = int(config.TELEGRAM_CHAT_ID)
     except (TypeError, ValueError):
         raise SystemExit("TELEGRAM_CHAT_ID must be a positive private-chat ID") from None
     if owner_chat_id <= 0:
         raise SystemExit("TELEGRAM_CHAT_ID must be a positive private-chat ID")
+    return owner_chat_id
+
+
+async def main(sources: list[str] | None = None) -> None:
+    if not config.TELEGRAM_BOT_TOKEN:
+        raise SystemExit("TELEGRAM_BOT_TOKEN is not set (copy .env.example to .env)")
+    _validate_owner_chat_id()
 
     db = Database(config.DB_PATH)
     db.init()
@@ -217,52 +221,53 @@ if __name__ == "__main__":
         sys.exit(0)
 
     if "--demo" in sys.argv:
-        # Demo mode: insert synthetic vacancies directly into the DB and send cards.
         async def _demo():
-            db = Database(config.DB_PATH)
-            db.init()
-            now = datetime.now(timezone.utc).isoformat()
-            # Demo mode: generate synthetic vacancies from configured queries (works without HH API).
-            synthetic = hunter.generate_synthetic_vacancies(per_query=1, seed=1)
-            rows = []
-            for v in synthetic[:2]:
-                rows.append({
-                    "id": v["id"],
-                    "source": v["source"],
-                    "title": v["title"],
-                    "employer": v["employer"],
-                    "url": v["url"],
-                    "description": v["description"],
-                    "score": 7,
-                    "verdict": f"Demo: strong infra fit for {v['title'][:60]}.",
-                    "cover_letter": (
-                        "Здравствуйте! (Демо-режим) Откликаюсь на позицию. "
-                        "В моём резюме: Linux, Docker, PostgreSQL, Grafana, Python, n8n, Ollama; "
-                        "SQL, Bash, Git, CI/CD. Опыт в L2 Support & Operations и Fintech/Web3/SOC. "
-                        "Готов обсудить детали."
+            _validate_owner_chat_id()
+            if not config.TELEGRAM_BOT_TOKEN:
+                raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
+            with tempfile.TemporaryDirectory(prefix="job-hunter-demo-") as temp_dir:
+                db = Database(str(Path(temp_dir) / "demo.sqlite"))
+                db.init()
+                now = datetime.now(timezone.utc).isoformat()
+                synthetic = hunter.generate_synthetic_vacancies(per_query=1, seed=1)
+                for vacancy in synthetic[:2]:
+                    db.add_vacancy({
+                        "id": vacancy["id"],
+                        "source": vacancy["source"],
+                        "title": vacancy["title"],
+                        "employer": vacancy["employer"],
+                        "url": vacancy["url"],
+                        "description": vacancy["description"],
+                        "score": 7,
+                        "verdict": f"Demo: strong infrastructure fit for {vacancy['title'][:60]}.",
+                        "cover_letter": "Synthetic demo cover letter.",
+                        "status": "new",
+                        "created_at": now,
+                        "updated_at": now,
+                    })
+
+                demo_bot = Bot(
+                    token=config.TELEGRAM_BOT_TOKEN,
+                    session=(
+                        AiohttpSession(proxy=config.TELEGRAM_PROXY)
+                        if config.TELEGRAM_PROXY
+                        else None
                     ),
-                    "status": "new",
-                    "created_at": now,
-                    "updated_at": now,
-                })
-            for row in rows:
-                db.add_vacancy(row)
-            bot = Bot(
-                token=config.TELEGRAM_BOT_TOKEN,
-                session=AiohttpSession(proxy=config.TELEGRAM_PROXY) if config.TELEGRAM_PROXY else None,
-            )
-            dp = Dispatcher()
-            tg_bot.setup(bot, dp, db)
-            task = asyncio.create_task(dp.start_polling(bot, drop_pending_updates=True))
-            await asyncio.sleep(3)  # let session initialize
-            sent = await tg_bot.send_pending_cards()
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-            await bot.session.close()
-            log.info("Demo sent %d cards to Telegram", sent)
+                )
+                dispatcher = Dispatcher()
+                tg_bot.setup(demo_bot, dispatcher, db)
+                polling_task = asyncio.create_task(
+                    dispatcher.start_polling(demo_bot, drop_pending_updates=True)
+                )
+                try:
+                    await asyncio.sleep(3)
+                    sent = await tg_bot.send_pending_cards()
+                    log.info("Demo sent %d synthetic cards", sent)
+                finally:
+                    polling_task.cancel()
+                    await asyncio.gather(polling_task, return_exceptions=True)
+                    await demo_bot.session.close()
+
         asyncio.run(_demo())
         sys.exit(0)
 
