@@ -70,7 +70,11 @@ def _build_prompt(stage: int, payload: dict) -> str:
 async def _llm(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dict:
     """Call either OpenRouter (cloud) or Ollama (local) based on config.
     Returns parsed JSON dict. Falls back to {} on failure."""
-    if config.USE_OPENROUTER and config.OPENROUTER_API_KEY:
+    if config.USE_OPENROUTER:
+        if not config.OPENROUTER_API_KEY:
+            raise LLMResponseError(
+                "USE_OPENROUTER is enabled but OPENROUTER_API_KEY is not configured"
+            )
         return await _openrouter(client, prompt, stage)
     return await _ollama(client, prompt, stage=stage)
 
@@ -98,9 +102,18 @@ async def _openrouter(client: httpx.AsyncClient, prompt: str, stage: int = 1) ->
             )
             resp.raise_for_status()
             data = resp.json()
-            raw = data.get("choices", [{}])[0].get("message", {}).get("content", "{}")
+            choices = data.get("choices")
+            if not isinstance(choices, list) or not choices:
+                log.warning("OpenRouter returned no completion choices")
+                return {}
+            message = choices[0].get("message") or {}
+            raw = message.get("content")
+            if not isinstance(raw, str):
+                log.warning("OpenRouter returned a non-text completion")
+                return {}
             raw = re.sub(r"```(?:json)?\s*", "", raw).strip()
-            return json.loads(raw)
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
         except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError, KeyError) as e:
             if attempt == 1:
                 log.warning("OpenRouter call failed: %s", e)
@@ -125,8 +138,13 @@ async def _ollama(client: httpx.AsyncClient, prompt: str, stage: int = 1) -> dic
                 timeout=config.OLLAMA_TIMEOUT if hasattr(config, "OLLAMA_TIMEOUT") else 120,
             )
             resp.raise_for_status()
-            raw = resp.json().get("response", "{}")
-            return json.loads(raw)
+            payload = resp.json()
+            raw = payload.get("response") if isinstance(payload, dict) else None
+            if not isinstance(raw, str):
+                log.warning("Ollama returned a non-text response")
+                return {}
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
         except (httpx.RequestError, httpx.HTTPStatusError, json.JSONDecodeError) as e:
             if attempt == 1:
                 log.warning("Ollama call failed: %s", e)
